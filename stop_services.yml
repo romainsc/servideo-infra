@@ -1,0 +1,30 @@
+- hosts: hetzners
+  tasks:
+    - name: Start nextcloud pod systemd user service
+      systemd:
+        scope: user
+        name: servideo-nextcloud-container-pod-nextcloud.service
+        state: stopped
+      become: yes
+      become_user: nextcloud
+    - name: Start HAProxy pod systemd user service
+      systemd:
+        scope: user
+        name: Haproxy-rproxy-container-pod-haproxy.service
+        state: stopped
+      become: yes
+      become_user: haproxy
+    - name: Start Systemd proxyd for HAproxy port 443
+      systemd:
+        name: proxyd-to-Haproxy-rproxy-port-443.socket
+        state: stopped
+      become: yes
+    - name: Start Systemd proxyd for HAproxy port 80
+      systemd:
+        name: proxyd-to-Haproxy-rproxy-port-80.socket
+        state: stopped
+      become: yes
+
+
+
+

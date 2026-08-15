@@ -1,0 +1,8 @@
+- hosts: hetzners
+  become: true
+  tasks:
+    - name: Upgrade all packages
+      dnf:
+        name: '*'
+        state: latest
+

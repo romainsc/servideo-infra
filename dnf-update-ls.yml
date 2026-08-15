@@ -1,0 +1,9 @@
+- name: Update all the packages the lightspeed way
+  hosts: hetzners
+  become: true
+  tasks:
+    - name: Update all the package on the Red Hat hosts
+      when: ansible_os_family == "RedHat"
+      ansible.builtin.package:
+        name: '*'
+        state: latest

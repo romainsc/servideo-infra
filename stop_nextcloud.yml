@@ -1,0 +1,10 @@
+- hosts: hetzners
+  tasks:
+    - name: Start nextcloud pod systemd user service
+      systemd:
+        scope: user
+        name: servideo-nextcloud-container-pod-nextcloud.service
+        state: stopped
+      become: yes
+      become_user: nextcloud
+

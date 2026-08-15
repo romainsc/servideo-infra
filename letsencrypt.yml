@@ -1,9 +1,11 @@
+#Utiliser les handlers
+
 - hosts: hetzners
   become: true
   become_user: haproxy
   tasks:
     - name: Create  certificate directory
-      file:
+      ansible.builtin.file:
         dest: "~/certs"
         state: directory
         mode: '0750'
@@ -126,22 +128,23 @@
         path: "~/certs/assemble"
         state: absent
 
-    - name: Set correct SElinux context
-      become: true
-      become_user: root
-      sefcontext:
-        target: '/home/haproxy/certs(/.*)?'
-        setype: etc_t
-        state: present
+#    - name: Set correct SElinux context
+#      become: true
+#      become_user: root
+#      sefcontext:
+#        target: '/home/haproxy/certs(/.*)?'
+#        setype: etc_t
+#        state: present
 
 
-    - name: Apply new SELinux file context to filesystem
-      command: restorecon -irv /home/haproxy/certs
-      become: true
-      become_user: root
+#    - name: Apply new SELinux file context to filesystem
+#      command: restorecon -irv /home/haproxy/certs
+#      become: true
+#      become_user: root
 
     - name: Restart haproxy
       containers.podman.podman_container:
           name: Haproxy-rproxy-haproxy
           state: started
           restart: yes
+
