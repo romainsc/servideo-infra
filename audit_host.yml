@@ -1,0 +1,476 @@
+---
+# Playbook d'audit 100 % lecture seule des hôtes Servidéo.
+# Aucune modification n'est effectuée sur les hôtes cibles.
+# Seul le rapport Markdown final est écrit localement sur le contrôleur
+# (configurable via -e audit_output_file=/chemin/vers/rapport.md).
+#
+# Sécurité :
+# - N'exécute jamais `podman inspect` (évite toute fuite de variables d'environnement).
+# - Ne lit ni clés privées, ni certificats, ni /etc/shadow, ni ~/.ssh, ni contenu de crons.
+
+- name: Audit lecture seule de l'hôte Servidéo
+  hosts: hetzners
+  gather_facts: true
+  become: true
+
+  tasks:
+    # ------------------------------------------------------------------
+    # 1. Système & OS
+    # ------------------------------------------------------------------
+    - name: Lire /etc/os-release
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/os-release
+      register: audit_os_release
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier le statut subscription-manager
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - status
+      register: audit_sub_status
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les dépôts DNF activés
+      ansible.builtin.command:
+        argv:
+          - dnf
+          - repolist
+          - --enabled
+      register: audit_dnf_repos
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier les versions des paquets clés (conteneurs, système, backup)
+      ansible.builtin.command:
+        argv:
+          - rpm
+          - -q
+          - podman
+          - containers-common
+          - crun
+          - conmon
+          - slirp4netns
+          - pasta
+          - systemd
+          - rhel-system-roles
+          - firewalld
+          - borgbackup
+          - restic
+          - rsync
+          - rclone
+      register: audit_rpm_packages
+      changed_when: false
+      failed_when: false
+
+    # ------------------------------------------------------------------
+    # 2. Podman & Quadlet
+    # ------------------------------------------------------------------
+    - name: Vérifier la version de Podman
+      ansible.builtin.command:
+        argv:
+          - podman
+          - --version
+      register: audit_podman_version
+      changed_when: false
+      failed_when: false
+
+    - name: Collecter les informations système Podman
+      ansible.builtin.command:
+        argv:
+          - podman
+          - info
+      register: audit_podman_info
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier la présence des binaires et répertoires Quadlet
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - /usr/libexec/podman/quadlet
+          - /etc/containers/systemd
+          - /usr/share/containers/systemd
+      register: audit_quadlet_paths
+      changed_when: false
+      failed_when: false
+
+    # ------------------------------------------------------------------
+    # 3. Utilisateurs de service & lingering
+    # ------------------------------------------------------------------
+    - name: Lister les utilisateurs avec linger activé
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -1
+          - /var/lib/systemd/linger
+      register: audit_linger_dir
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les sessions utilisateurs loginctl
+      ansible.builtin.command:
+        argv:
+          - loginctl
+          - list-users
+          - --no-pager
+      register: audit_loginctl_users
+      changed_when: false
+      failed_when: false
+
+    - name: Construire la liste des comptes de service candidats
+      ansible.builtin.set_fact:
+        audit_candidate_users: >-
+          {{
+            (
+              (audit_linger_dir.stdout_lines | default([]) if (audit_linger_dir.rc | default(1)) == 0 else [])
+              + ['nextcloud', 'haproxy', 'lasaillante', 'dns', 'coredns', 'git']
+            )
+            | map('trim')
+            | reject('equalto', '')
+            | unique
+            | sort
+          }}
+        audit_service_users: []
+
+    - name: Résoudre les comptes de service existants via getent passwd
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item }}"
+      loop: "{{ audit_candidate_users }}"
+      register: audit_getent_results
+      changed_when: false
+      failed_when: false
+
+    - name: Extraire uniquement user, UID et home des comptes existants
+      ansible.builtin.set_fact:
+        audit_service_users: >-
+          {{
+            audit_service_users
+            + [{
+                'user': item.stdout.split(':')[0],
+                'uid': item.stdout.split(':')[2],
+                'home': item.stdout.split(':')[5]
+              }]
+          }}
+      loop: "{{ audit_getent_results.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when:
+        - (item.rc | default(1)) == 0
+        - ((item.stdout | default('')).split(':') | length) >= 6
+
+    # ------------------------------------------------------------------
+    # 4. Pods, conteneurs & unités systemd (root + rootless)
+    # ------------------------------------------------------------------
+    - name: Lister les pods Podman (root)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - pod
+          - ps
+          - --format
+          - 'table {% raw %}{{.ID}}\t{{.Name}}\t{{.Status}}\t{{.NumberOfContainers}}{% endraw %}'
+      register: audit_root_pods
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les conteneurs Podman (root)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - ps
+          - -a
+          - --format
+          - 'table {% raw %}{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.PodName}}{% endraw %}'
+      register: audit_root_containers
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les images Podman (root)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - images
+          - --format
+          - 'table {% raw %}{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Created}}\t{{.Size}}{% endraw %}'
+      register: audit_root_images
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les pods Podman rootless par utilisateur de service
+      ansible.builtin.command:
+        argv:
+          - podman
+          - pod
+          - ps
+          - --format
+          - 'table {% raw %}{{.ID}}\t{{.Name}}\t{{.Status}}\t{{.NumberOfContainers}}{% endraw %}'
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_pods
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister les conteneurs Podman rootless par utilisateur de service
+      ansible.builtin.command:
+        argv:
+          - podman
+          - ps
+          - -a
+          - --format
+          - 'table {% raw %}{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.PodName}}{% endraw %}'
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_containers
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister les images Podman rootless par utilisateur de service
+      ansible.builtin.command:
+        argv:
+          - podman
+          - images
+          - --format
+          - 'table {% raw %}{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Created}}\t{{.Size}}{% endraw %}'
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_images
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister les unités systemd --user actives par utilisateur de service
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - --user
+          - list-units
+          - --type=service
+          - --all
+          - --no-pager
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_units
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister les fichiers d'unités systemd --user (enabled/generated/linked)
+      ansible.builtin.shell: >-
+        systemctl --user list-unit-files --no-pager
+        | grep -E '^(UNIT FILE|.*(enabled|generated|linked))'
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_unit_files
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister les répertoires Quadlet/systemd utilisateur
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - "{{ item.home }}/.config/containers/systemd"
+          - "{{ item.home }}/.config/systemd/user"
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_systemd_dirs
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Lister le premier niveau du répertoire home des comptes de service
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - "{{ item.home }}"
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_homedir
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    # ------------------------------------------------------------------
+    # 5. Systemd système, réseau & pare-feu
+    # ------------------------------------------------------------------
+    - name: Lister les unit-files systemd système pertinents
+      ansible.builtin.shell: >-
+        systemctl list-unit-files --no-pager
+        | grep -E '^(UNIT FILE|.*(proxy|socat|podman|dnf|cert|acme|backup|timer))'
+      register: audit_sys_unit_files
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les unités systemd système (sockets/services) pertinentes
+      ansible.builtin.shell: >-
+        systemctl list-units --type=socket,service --all --no-pager
+        | grep -E '^(UNIT |.*(proxy|socat|podman|dnf|cert|acme|backup|timer))'
+      register: audit_sys_units
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les ports en écoute
+      ansible.builtin.command:
+        argv:
+          - ss
+          - -tulpn
+      register: audit_ss_ports
+      changed_when: false
+      failed_when: false
+
+    - name: Lister la configuration firewalld (toutes les zones)
+      ansible.builtin.command:
+        argv:
+          - firewall-cmd
+          - --list-all-zones
+      register: audit_firewalld_zones
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les interfaces et adresses IP
+      ansible.builtin.command:
+        argv:
+          - ip
+          - -br
+          - addr
+      register: audit_ip_addr
+      changed_when: false
+      failed_when: false
+
+    # ------------------------------------------------------------------
+    # 6. Stockage & volumétrie
+    # ------------------------------------------------------------------
+    - name: Lister les périphériques blocs
+      ansible.builtin.command:
+        argv:
+          - lsblk
+          - -o
+          - NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL
+      register: audit_lsblk
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les groupes de volumes LVM (vgs)
+      ansible.builtin.command:
+        argv:
+          - vgs
+      register: audit_vgs
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les volumes logiques LVM (lvs)
+      ansible.builtin.command:
+        argv:
+          - lvs
+      register: audit_lvs
+      changed_when: false
+      failed_when: false
+
+    - name: Relever l'occupation des systèmes de fichiers
+      ansible.builtin.command:
+        argv:
+          - df
+          - -hT
+      register: audit_df
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la volumétrie des répertoires /home/*
+      ansible.builtin.shell: du -sh /home/*
+      register: audit_du_home
+      changed_when: false
+      failed_when: false
+
+    # ------------------------------------------------------------------
+    # 7. Timers, cron & sauvegardes
+    # ------------------------------------------------------------------
+    - name: Lister tous les timers systemd
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - list-timers
+          - --all
+          - --no-pager
+      register: audit_timers
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les entrées des répertoires cron (sans lecture du contenu)
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - /etc/cron.d
+          - /etc/cron.daily
+          - /etc/cron.weekly
+          - /etc/cron.monthly
+          - /var/spool/cron
+      register: audit_cron_dirs
+      changed_when: false
+      failed_when: false
+
+    # ------------------------------------------------------------------
+    # 8. Génération du rapport Markdown sur le contrôleur
+    # ------------------------------------------------------------------
+    - name: Générer le rapport d'audit localement
+      ansible.builtin.template:
+        src: templates/audit_report.md.j2
+        dest: "{{ audit_output_file | default('./audit-' + inventory_hostname + '.md') }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false

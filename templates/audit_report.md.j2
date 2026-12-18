@@ -1,0 +1,169 @@
+{% macro render_cmd(res) -%}
+```text
+{% if (res.stdout | default('') | trim) != '' %}{{ res.stdout | trim }}
+{% endif %}{% if (res.stderr | default('') | trim) != '' %}[stderr rc={{ res.rc | default('n/a') }}]
+{{ res.stderr | trim }}
+{% endif %}{% if (res.stdout | default('') | trim) == '' and (res.stderr | default('') | trim) == '' %}(aucune sortie, rc={{ res.rc | default('n/a') }})
+{% endif %}```
+{% endmacro -%}
+# Rapport d'audit — {{ inventory_hostname }}
+
+- **Date de collecte (UTC/ISO8601)** : `{{ ansible_facts['date_time']['iso8601'] | default('N/A') }}`
+- **Hôte inventaire** : `{{ inventory_hostname }}`
+- **Mode** : lecture seule (aucune modification système, aucun secret collecté)
+
+---
+
+## 1. Système, OS & matériel
+
+| Paramètre | Valeur |
+|---|---|
+| Distribution | `{{ ansible_facts['distribution'] | default('N/A') }} {{ ansible_facts['distribution_version'] | default('') }}` |
+| Noyau | `{{ ansible_facts['kernel'] | default('N/A') }}` |
+| Architecture | `{{ ansible_facts['architecture'] | default('N/A') }}` |
+| vCPUs | `{{ ansible_facts['processor_vcpus'] | default('N/A') }}` |
+| RAM totale (Mo) | `{{ ansible_facts['memtotal_mb'] | default('N/A') }}` |
+| Uptime (secondes) | `{{ ansible_facts['uptime_seconds'] | default('N/A') }}` |
+
+### `/etc/os-release`
+
+{{ render_cmd(audit_os_release) }}
+### Statut `subscription-manager`
+
+{{ render_cmd(audit_sub_status) }}
+### Dépôts DNF activés
+
+{{ render_cmd(audit_dnf_repos) }}
+### Paquets clés (`rpm -q`)
+
+{{ render_cmd(audit_rpm_packages) }}
+---
+
+## 2. Podman & Quadlet
+
+### Version Podman
+
+{{ render_cmd(audit_podman_version) }}
+### Binaire et répertoires Quadlet
+
+{{ render_cmd(audit_quadlet_paths) }}
+### `podman info`
+
+{{ render_cmd(audit_podman_info) }}
+---
+
+## 3. Utilisateurs de service & lingering
+
+### `/var/lib/systemd/linger`
+
+{{ render_cmd(audit_linger_dir) }}
+### `loginctl list-users`
+
+{{ render_cmd(audit_loginctl_users) }}
+### Comptes de service détectés (`user:uid:home`)
+
+{% if (audit_service_users | default([]) | length) > 0 -%}
+| Utilisateur | UID | Répertoire home |
+|---|---|---|
+{% for u in audit_service_users -%}
+| `{{ u.user }}` | `{{ u.uid }}` | `{{ u.home }}` |
+{% endfor -%}
+{% else -%}
+*(Aucun compte de service correspondant détecté.)*
+{% endif %}
+
+---
+
+## 4. Pods, conteneurs & unités systemd
+
+### 4.1 Contexte `root`
+
+#### Pods (`podman pod ps`)
+
+{{ render_cmd(audit_root_pods) }}
+#### Conteneurs (`podman ps -a`)
+
+{{ render_cmd(audit_root_containers) }}
+#### Images (`podman images`)
+
+{{ render_cmd(audit_root_images) }}
+### 4.2 Contextes rootless par utilisateur de service
+
+{% if (audit_service_users | default([]) | length) > 0 -%}
+{% for u in audit_service_users -%}
+#### Utilisateur `{{ u.user }}` (UID `{{ u.uid }}`)
+
+##### Pods (`podman pod ps`)
+
+{{ render_cmd(audit_user_pods.results[loop.index0]) }}
+##### Conteneurs (`podman ps -a`)
+
+{{ render_cmd(audit_user_containers.results[loop.index0]) }}
+##### Images (`podman images`)
+
+{{ render_cmd(audit_user_images.results[loop.index0]) }}
+##### Unités `systemctl --user` (services)
+
+{{ render_cmd(audit_user_units.results[loop.index0]) }}
+##### Unit files `systemctl --user` (`enabled`/`generated`/`linked`)
+
+{{ render_cmd(audit_user_unit_files.results[loop.index0]) }}
+##### Répertoires Quadlet / systemd utilisateur
+
+{{ render_cmd(audit_user_systemd_dirs.results[loop.index0]) }}
+##### Contenu premier niveau du home (`{{ u.home }}`)
+
+{{ render_cmd(audit_user_homedir.results[loop.index0]) }}
+{% endfor -%}
+{% else -%}
+*(Aucun contexte rootless à auditer.)*
+{% endif %}
+
+---
+
+## 5. Systemd système, réseau & pare-feu
+
+### Unit files système filtrés (`proxy|socat|podman|dnf|cert|acme|backup|timer`)
+
+{{ render_cmd(audit_sys_unit_files) }}
+### Unités système actives/chargées filtrées (`socket,service`)
+
+{{ render_cmd(audit_sys_units) }}
+### Interfaces réseau (`ip -br addr`)
+
+{{ render_cmd(audit_ip_addr) }}
+### Ports en écoute (`ss -tulpn`)
+
+{{ render_cmd(audit_ss_ports) }}
+### Zones `firewalld` (`firewall-cmd --list-all-zones`)
+
+{{ render_cmd(audit_firewalld_zones) }}
+---
+
+## 6. Stockage & volumétrie
+
+### Périphériques blocs (`lsblk`)
+
+{{ render_cmd(audit_lsblk) }}
+### Groupes de volumes LVM (`vgs`)
+
+{{ render_cmd(audit_vgs) }}
+### Volumes logiques LVM (`lvs`)
+
+{{ render_cmd(audit_lvs) }}
+### Systèmes de fichiers (`df -hT`)
+
+{{ render_cmd(audit_df) }}
+### Volumétrie `/home/*` (`du -sh`)
+
+{{ render_cmd(audit_du_home) }}
+---
+
+## 7. Timers, cron & sauvegardes
+
+### Timers systemd (`systemctl list-timers --all`)
+
+{{ render_cmd(audit_timers) }}
+### Répertoires cron (liste des fichiers uniquement)
+
+{{ render_cmd(audit_cron_dirs) }}
