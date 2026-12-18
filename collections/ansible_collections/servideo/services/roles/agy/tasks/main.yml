@@ -1,0 +1,57 @@
+---
+# Pré-déploiement optionnel des secrets Ansible Vault (Classe B) avant création du pod
+- name: Préparer les répertoires et fichiers secrets dédiés (Classe B)
+  when:
+    - service_state == "present"
+    - ((agy_secret_dirs | default([]) | length) > 0) or ((agy_secret_files | default([]) | length) > 0)
+  block:
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: agy_user_data
+
+    - name: Créer les répertoires de secrets dédiés
+      ansible.builtin.file:
+        path: "{{ agy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop: "{{ agy_secret_dirs | default([]) }}"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Poser le contexte SELinux container_file_t sur les répertoires de secrets
+      sefcontext:
+        target: "{{ agy_user_data.home }}/{{ item }}(/.*)?"
+        setype: container_file_t
+        state: present
+      loop: "{{ agy_secret_dirs | default([]) }}"
+      become: true
+
+    - name: Déployer les fichiers secrets depuis Ansible Vault
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ agy_user_data.home }}/{{ item.dest }}"
+        mode: "{{ item.mode | default('0640') }}"
+      loop: "{{ agy_secret_files | default([]) }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Appliquer restorecon sur les répertoires de secrets
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ agy_user_data.home }}/{{ item }}"
+      loop: "{{ agy_secret_dirs | default([]) }}"
+      become: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service

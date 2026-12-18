@@ -1,0 +1,49 @@
+FROM {{ agy_base_image }}
+
+USER root
+
+RUN dnf {{ '--disableplugin=subscription-manager' if (agy_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      {{ (agy_base_packages + (agy_extra_packages | default([]))) | unique | sort | join(' ') }} && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+{% for cmd in (agy_extra_build_commands | default([])) %}
+RUN {{ cmd }}
+{% endfor %}
+
+RUN curl -fsSL {{ agy_install_url }} | bash && \
+    if [ -x /root/.local/bin/agy ] && [ ! -x /usr/local/bin/agy ]; then \
+      install -m 0755 /root/.local/bin/agy /usr/local/bin/agy && \
+      rm -rf /root/.local; \
+    fi && \
+    chmod 0755 /usr/local/bin/agy && \
+    /usr/local/bin/agy --version
+
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'if [ -d /home/agy/.secrets/ssh ]; then' \
+      '  mkdir -p /home/agy/.ssh' \
+      '  chmod 0700 /home/agy/.ssh' \
+      '  cp -f /home/agy/.secrets/ssh/* /home/agy/.ssh/ 2>/dev/null || true' \
+      '  chmod 0600 /home/agy/.ssh/* 2>/dev/null || true' \
+      '  chmod 0644 /home/agy/.ssh/*.pub /home/agy/.ssh/config /home/agy/.ssh/known_hosts 2>/dev/null || true' \
+      'fi' \
+      'exec "$@"' \
+      > /usr/local/bin/agy-entrypoint.sh && \
+    chmod 0755 /usr/local/bin/agy-entrypoint.sh
+
+RUN useradd -u {{ agy_container_uid }} -g 0 -m -d /home/agy -s /bin/bash agy && \
+    mkdir -p /home/agy/.gemini /home/agy/workspaces /home/agy/.config/git && \
+    chown -R {{ agy_container_uid }}:0 /home/agy && \
+    chmod -R g=u /home/agy
+
+ENV HOME=/home/agy \
+    USER=agy \
+    PATH=/home/agy/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+WORKDIR /home/agy/workspaces
+USER {{ agy_container_uid }}:0
+
+ENTRYPOINT ["/usr/local/bin/agy-entrypoint.sh"]
+CMD ["/usr/local/bin/agy", "remote-control", "serve"]

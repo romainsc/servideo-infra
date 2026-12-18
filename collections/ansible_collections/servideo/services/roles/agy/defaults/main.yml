@@ -1,0 +1,90 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "agy"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+# contenant pod/service_pod.yaml et les répertoires de runtime
+service_systemd_name: "servideo-agy-generic"
+service_name: "{{ service_systemd_name }}"
+
+# Répertoire de build (slash final obligatoire car servideo.pod.service/tasks/build.yml
+# concatène {{ build_basedir }}{{ builddir }}/{{ item }})
+build_basedir: "/tmp/"
+builddir: "build"
+
+# Image construite localement via templates/Dockerfile-servideo-agy.j2
+container_images_to_build:
+  - "servideo-agy"
+
+# Image de base UBI 10 et désactivation de subscription-manager au build
+# (évite l'injection des dépôts RHEL 8 de l'hôte lors du build UBI 10 sous RHEL 8.10)
+agy_base_image: "registry.access.redhat.com/ubi10/ubi:latest"
+agy_dnf_disable_subman: true
+
+# Paquets CLI de base disponibles dans les dépôts UBI 10 publics
+agy_base_packages:
+  - ca-certificates
+  - curl
+  - findutils
+  - git
+  - gzip
+  - jq
+  - less
+  - openssh-clients
+  - procps-ng
+  - python3
+  - rsync
+  - shadow-utils
+  - tar
+  - vim-minimal
+  - which
+
+# Capacité Classe B : paquets RPM additionnels (UBI 10)
+agy_extra_packages: []
+
+# Capacité Classe B : commandes RUN additionnelles lors du build de l'image
+# (ex. installation d'outils hors dépôts UBI 10 publics : uv, ansible-core, oc)
+agy_extra_build_commands: []
+
+# URL d'installation officielle du CLI agy
+agy_install_url: "https://antigravity.google/cli/install.sh"
+
+# UID du compte non privilégié `agy` dans le conteneur (GID 0 pour le montage 0770)
+agy_container_uid: 1001
+
+# Répertoires copiés depuis {{ servideo_config_dir }}{{ service_systemd_name }}/
+# et étiquetés SELinux avant démarrage du pod
+runtime_directories:
+  - selinux_labels:
+      - "container_file_t"
+    directories:
+      - mode: '0770'
+        name: "gemini"
+      - mode: '0770'
+        name: "workspaces"
+      - mode: '0770'
+        name: "git"
+
+# Authentification registre (variables issues du vault Ansible)
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"
+
+# Contournement ikke_t.podman_container_systemd : au moins deux images distantes
+# sont nécessaires pour déclencher le mode Pod (podman play kube)
+container_images_to_pull:
+  - "{{ agy_base_image }}"
+  - "registry.access.redhat.com/ubi8/pause:latest"
+
+# Aucun port entrant exposé : `agy remote-control serve` établit une connexion sortante.
+# Liste vide obligatoire car servideo.pod.service/tasks/port_forward.yml itère sans default([]).
+port_mapping: []
+
+# Capacité Classe B : répertoires de secrets (chemins relatifs au home de service_user)
+# créés en 0750 avec le contexte SELinux container_file_t avant le démarrage du pod
+agy_secret_dirs: []
+
+# Capacité Classe B : fichiers secrets injectés depuis Ansible Vault (no_log: true)
+# Format d'élément : { dest: "secrets/ssh/id_ed25519", content: "{{ vault_... }}", mode: "0640" }
+agy_secret_files: []
