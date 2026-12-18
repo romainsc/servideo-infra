@@ -15,9 +15,13 @@ Le même rôle prend en charge trois capacités par surcharge de variables dans 
 
 | Capacité | Variables / manifest |
 |---|---|
-| Credentials dédiés (Ansible Vault) | `agy_secret_dirs`, `agy_secret_files` (`no_log: true`, montage `/home/agy/.secrets` en lecture seule) |
+| Credentials dédiés (Ansible Vault) | `agy_secret_dirs`, `agy_secret_files` (`no_log: true`, montage `/home/agy/.secrets` en lecture seule ; `/home/agy/.secrets/env/agy.env` sourcé automatiquement par `agy-entrypoint.sh` s'il est non vide ; les entrées vides sont ignorées) |
 | Outils CLI additionnels | `agy_extra_packages` (RPMs UBI 10), `agy_extra_build_commands` (commandes `RUN` : `uv`, `ansible-core`, `oc`, etc.) |
-| Sidecar réseau / VPN | Ajout d'un conteneur sidecar dans `servideo-infra-config/servideo-agy-<cas>/pod/service_pod.yaml` |
+| Sidecar réseau / VPN | Ajout d'un conteneur sidecar dans `servideo-infra-config/servideo-agy-<cas>/pod/service_pod.yaml` (ex. image `servideo-wireguard` construite via `Dockerfile-servideo-wireguard.j2` avec `wireguard-go` + `wireguard-tools` pour RHEL 8.10) |
+
+### Règle de split-tunnel pour le sidecar `servideo-wireguard`
+
+Dans la configuration WireGuard (`secrets/vpn/wg0.conf`), limiter impérativement `AllowedIPs` au seul sous-réseau cible (sans `0.0.0.0/0` ni `DNS =` global) afin de conserver la sortie Internet directe pour `agy remote-control serve` et Git. Exemple : `agy-home-assistant.yml` / `del_agy-home-assistant.yml`.
 
 ## Authentification initiale (`agy login`)
 

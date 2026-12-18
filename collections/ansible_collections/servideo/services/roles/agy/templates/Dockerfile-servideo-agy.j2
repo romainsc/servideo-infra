@@ -53,6 +53,11 @@ RUN printf '%s\n' \
       '  cp -f /home/agy/.secrets/config/settings.json /home/agy/.gemini/antigravity-cli/settings.json' \
       '  chmod 0600 /home/agy/.gemini/antigravity-cli/settings.json' \
       'fi' \
+      'if [ -s /home/agy/.secrets/env/agy.env ]; then' \
+      '  set -a' \
+      '  . /home/agy/.secrets/env/agy.env' \
+      '  set +a' \
+      'fi' \
       'exec "$@"' \
       > /usr/local/bin/agy-entrypoint.sh && \
     chmod 0755 /usr/local/bin/agy-entrypoint.sh

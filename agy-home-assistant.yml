@@ -1,0 +1,44 @@
+- hosts: hetzners
+  pre_tasks:
+    - name: Vérifier la présence de la configuration WireGuard dans le Vault
+      ansible.builtin.assert:
+        that:
+          - vault_agy_ha_wg_conf is defined
+          - (vault_agy_ha_wg_conf | trim | length) > 0
+        fail_msg: >-
+          Définir vault_agy_ha_wg_conf (et optionnellement vault_agy_ha_env,
+          vault_agy_ha_ssh_private_key, vault_agy_ha_ssh_public_key,
+          vault_agy_ha_ssh_known_hosts) dans le fichier Ansible Vault avant déploiement.
+  roles:
+    - role: servideo.services.agy
+      vars:
+        ext_ip_address: "95.216.28.178"
+        service_state: present
+        service_user: "agyha"
+        service_systemd_name: "servideo-agy-home-assistant"
+        container_images_to_build:
+          - "servideo-agy"
+          - "servideo-wireguard"
+        agy_extra_packages:
+          - iputils
+        agy_secret_dirs:
+          - "secrets"
+          - "secrets/vpn"
+          - "secrets/env"
+          - "secrets/ssh"
+        agy_secret_files:
+          - dest: "secrets/vpn/wg0.conf"
+            content: "{{ vault_agy_ha_wg_conf }}"
+            mode: "0600"
+          - dest: "secrets/env/agy.env"
+            content: "{{ vault_agy_ha_env | default('') }}"
+            mode: "0640"
+          - dest: "secrets/ssh/id_ed25519"
+            content: "{{ vault_agy_ha_ssh_private_key | default('') }}"
+            mode: "0640"
+          - dest: "secrets/ssh/id_ed25519.pub"
+            content: "{{ vault_agy_ha_ssh_public_key | default('') }}"
+            mode: "0644"
+          - dest: "secrets/ssh/known_hosts"
+            content: "{{ vault_agy_ha_ssh_known_hosts | default('') }}"
+            mode: "0644"
