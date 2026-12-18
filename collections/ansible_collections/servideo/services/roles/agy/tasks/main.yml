@@ -24,12 +24,12 @@
       become_user: "{{ service_user }}"
 
     - name: Poser le contexte SELinux container_file_t sur les répertoires de secrets
-      sefcontext:
-        target: "{{ agy_user_data.home }}/{{ item }}(/.*)?"
-        setype: container_file_t
-        state: present
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ agy_user_data.home }}/{{ item }}(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ agy_user_data.home }}/{{ item }}(/.*)?"
       loop: "{{ agy_secret_dirs | default([]) }}"
       become: true
+      changed_when: false
 
     - name: Déployer les fichiers secrets depuis Ansible Vault
       ansible.builtin.copy:
