@@ -21,10 +21,14 @@ Le même rôle prend en charge trois capacités par surcharge de variables dans 
 
 ## Authentification initiale (`agy login`)
 
-Après le premier déploiement du pod, exécuter une seule fois sous le compte système du pod :
+Après le premier déploiement du pod, exécuter une seule fois sous le compte système du pod (`agy remote-control serve` s'arrêtant immédiatement tant que la session n'est pas authentifiée) :
 
 ```bash
-podman exec -it servideo-agy-generic-agy /usr/local/bin/agy login
+podman run --rm -it --user 1001:0 --security-opt label=type:spc_t -e HOME=/home/agy -e USER=agy -v ~/gemini:/home/agy/.gemini -v ~/workspaces:/home/agy/workspaces -v ~/git:/home/agy/.config/git localhost/servideo-agy:latest /usr/local/bin/agy login
 ```
 
-Redémarrer ensuite l'unité utilisateur systemd pour que `agy remote-control serve` prenne en compte les identifiants persistés dans `~/gemini`.
+Redémarrer ensuite l'unité utilisateur systemd pour que `agy remote-control serve` prenne en compte les identifiants persistés dans `~/gemini` :
+
+```bash
+systemctl --user restart <service_systemd_name>-container-pod-<service_user>.service
+```
