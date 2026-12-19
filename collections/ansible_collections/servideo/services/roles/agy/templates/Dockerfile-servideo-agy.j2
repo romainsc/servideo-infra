@@ -19,6 +19,20 @@ RUN curl -fsSL {{ agy_install_url }} | bash && \
     chmod 0755 /usr/local/bin/agy && \
     /usr/local/bin/agy --version
 
+RUN { \
+      echo 'Host *'; \
+      echo '  KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512'; \
+      if ssh -Q key | grep -qx 'ssh-mldsa44-ed25519'; then \
+        echo '  HostKeyAlgorithms ^ssh-mldsa44-ed25519,ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+        echo '  PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519,ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+      else \
+        echo '  HostKeyAlgorithms ^ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+        echo '  PubkeyAcceptedAlgorithms ^ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+      fi; \
+    } > /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
+    chmod 0644 /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
+    ssh -G localhost >/dev/null
+
 RUN printf '%s\n' \
       '#!/bin/sh' \
       'set -eu' \
