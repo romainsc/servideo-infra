@@ -52,6 +52,11 @@ agy_install_url: "https://antigravity.google/cli/install.sh"
 # UID du compte non privilégié `agy` dans le conteneur (GID 0 pour le montage 0770)
 agy_container_uid: 1001
 
+# Répertoires persistants créés vides sur l'hôte (0770 + container_file_t)
+# sans copie depuis servideo-infra-config
+agy_persistent_dirs:
+  - "workspaces"
+
 # Répertoires copiés depuis {{ servideo_config_dir }}{{ service_systemd_name }}/
 # et étiquetés SELinux avant démarrage du pod
 runtime_directories:
@@ -60,8 +65,6 @@ runtime_directories:
     directories:
       - mode: '0770'
         name: "gemini"
-      - mode: '0770'
-        name: "workspaces"
       - mode: '0770'
         name: "git"
 

@@ -1,9 +1,9 @@
 ---
-# Pré-déploiement optionnel des secrets Ansible Vault (Classe B) avant création du pod
-- name: Préparer les répertoires et fichiers secrets dédiés (Classe B)
+# Pré-déploiement optionnel des répertoires persistants et secrets Ansible Vault avant création du pod
+- name: Préparer les répertoires persistants et secrets dédiés
   when:
     - service_state == "present"
-    - ((agy_secret_dirs | default([]) | length) > 0) or ((agy_secret_files | default([]) | length) > 0)
+    - ((agy_persistent_dirs | default([]) | length) > 0) or ((agy_secret_dirs | default([]) | length) > 0) or ((agy_secret_files | default([]) | length) > 0)
   block:
     - name: Assurer l'existence préalable du compte système {{ service_user }}
       ansible.builtin.user:
@@ -14,6 +14,15 @@
       become: true
       register: agy_user_data
 
+    - name: Créer les répertoires persistants sans copie de contenu
+      ansible.builtin.file:
+        path: "{{ agy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0770'
+      loop: "{{ agy_persistent_dirs | default([]) }}"
+      become: true
+      become_user: "{{ service_user }}"
+
     - name: Créer les répertoires de secrets dédiés
       ansible.builtin.file:
         path: "{{ agy_user_data.home }}/{{ item }}"
@@ -23,11 +32,11 @@
       become: true
       become_user: "{{ service_user }}"
 
-    - name: Poser le contexte SELinux container_file_t sur les répertoires de secrets
+    - name: Poser le contexte SELinux container_file_t sur les répertoires persistants et de secrets
       ansible.builtin.shell: >-
         semanage fcontext -a -t container_file_t "{{ agy_user_data.home }}/{{ item }}(/.*)?"
         || semanage fcontext -m -t container_file_t "{{ agy_user_data.home }}/{{ item }}(/.*)?"
-      loop: "{{ agy_secret_dirs | default([]) }}"
+      loop: "{{ (agy_persistent_dirs | default([])) + (agy_secret_dirs | default([])) }}"
       become: true
       changed_when: false
 
@@ -44,13 +53,13 @@
       become_user: "{{ service_user }}"
       no_log: true
 
-    - name: Appliquer restorecon sur les répertoires de secrets
+    - name: Appliquer restorecon sur les répertoires persistants et de secrets
       ansible.builtin.command:
         argv:
           - restorecon
           - -irv
           - "{{ agy_user_data.home }}/{{ item }}"
-      loop: "{{ agy_secret_dirs | default([]) }}"
+      loop: "{{ (agy_persistent_dirs | default([])) + (agy_secret_dirs | default([])) }}"
       become: true
 
 - name: Déployer ou supprimer le pod via servideo.pod.service
