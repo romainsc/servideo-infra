@@ -1,6 +1,37 @@
 - hosts: hetzners
+  pre_tasks:
+    - name: Vérifier la présence de la clé SSH de service GitHub dans le Vault
+      ansible.builtin.assert:
+        that:
+          - vault_agy_generic_ssh_private_key is defined
+          - (vault_agy_generic_ssh_private_key | trim | length) > 0
+        fail_msg: >-
+          Définir vault_agy_generic_ssh_private_key (et optionnellement
+          vault_agy_generic_ssh_public_key, vault_agy_generic_ssh_known_hosts)
+          dans le fichier Ansible Vault avant déploiement.
   roles:
     - role: servideo.services.agy
       vars:
         ext_ip_address: "95.216.28.178"
         service_state: present
+        agy_secret_dirs:
+          - "secrets"
+          - "secrets/ssh"
+        agy_secret_files:
+          - dest: "secrets/ssh/id_ed25519"
+            content: "{{ vault_agy_generic_ssh_private_key }}"
+            mode: "0640"
+          - dest: "secrets/ssh/id_ed25519.pub"
+            content: "{{ vault_agy_generic_ssh_public_key | default('') }}"
+            mode: "0644"
+          - dest: "secrets/ssh/known_hosts"
+            content: "{{ vault_agy_generic_ssh_known_hosts | default('') }}"
+            mode: "0644"
+          - dest: "secrets/ssh/config"
+            content: |
+              Host github.com
+                HostName github.com
+                User git
+                IdentityFile ~/.ssh/id_ed25519
+                IdentitiesOnly yes
+            mode: "0644"

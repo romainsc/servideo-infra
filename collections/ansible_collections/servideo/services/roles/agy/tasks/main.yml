@@ -39,6 +39,7 @@
       loop: "{{ agy_secret_files | default([]) }}"
       loop_control:
         label: "{{ item.dest }}"
+      when: (item.content | default('') | length) > 0
       become: true
       become_user: "{{ service_user }}"
       no_log: true
