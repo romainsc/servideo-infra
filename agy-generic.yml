@@ -1,14 +1,19 @@
 - hosts: hetzners
+  vars:
+    agy_generic_ssh_key_file: "~/.ssh/id_ed25519_github-agy"
   pre_tasks:
-    - name: Vérifier la présence de la clé SSH de service GitHub dans le Vault
+    - name: Vérifier la présence locale de la clé SSH de service GitHub
+      ansible.builtin.stat:
+        path: "{{ agy_generic_ssh_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: agy_generic_ssh_key_stat
+
+    - name: Valider l'existence de la clé SSH locale
       ansible.builtin.assert:
         that:
-          - vault_agy_generic_ssh_private_key is defined
-          - (vault_agy_generic_ssh_private_key | trim | length) > 0
-        fail_msg: >-
-          Définir vault_agy_generic_ssh_private_key (et optionnellement
-          vault_agy_generic_ssh_public_key, vault_agy_generic_ssh_known_hosts)
-          dans le fichier Ansible Vault avant déploiement.
+          - agy_generic_ssh_key_stat.stat.exists
+        fail_msg: "Clé SSH de service introuvable sur le contrôleur : {{ agy_generic_ssh_key_file }}"
   roles:
     - role: servideo.services.agy
       vars:
@@ -19,10 +24,10 @@
           - "secrets/ssh"
         agy_secret_files:
           - dest: "secrets/ssh/id_ed25519_github-agy"
-            content: "{{ vault_agy_generic_ssh_private_key }}"
+            content: "{{ lookup('file', agy_generic_ssh_key_file) }}"
             mode: "0640"
           - dest: "secrets/ssh/id_ed25519_github-agy.pub"
-            content: "{{ vault_agy_generic_ssh_public_key | default('') }}"
+            content: "{{ lookup('file', agy_generic_ssh_key_file ~ '.pub', errors='ignore') | default('', true) }}"
             mode: "0644"
           - dest: "secrets/ssh/known_hosts"
             content: "{{ vault_agy_generic_ssh_known_hosts | default('') }}"
@@ -34,4 +39,5 @@
                 User git
                 IdentityFile ~/.ssh/id_ed25519_github-agy
                 IdentitiesOnly yes
+                StrictHostKeyChecking accept-new
             mode: "0644"
