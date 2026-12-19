@@ -21,13 +21,13 @@ RUN curl -fsSL {{ agy_install_url }} | bash && \
 
 RUN { \
       echo 'Host *'; \
-      echo '  KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512'; \
+      echo '  KexAlgorithms ^mlkem1024nistp384-sha384,mlkem768nistp256-sha256,mlkem768x25519-sha256,sntrup761x25519-sha512'; \
       if ssh -Q key | grep -qx 'ssh-mldsa44-ed25519'; then \
-        echo '  HostKeyAlgorithms ^ssh-mldsa44-ed25519,ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
-        echo '  PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519,ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+        echo '  HostKeyAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+        echo '  PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
       else \
-        echo '  HostKeyAlgorithms ^ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
-        echo '  PubkeyAcceptedAlgorithms ^ssh-ed25519-cert-v01@openssh.com,ssh-ed25519'; \
+        echo '  HostKeyAlgorithms ^ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+        echo '  PubkeyAcceptedAlgorithms ^ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
       fi; \
     } > /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
     chmod 0644 /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
