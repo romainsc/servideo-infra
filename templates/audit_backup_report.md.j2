@@ -1,0 +1,50 @@
+{% macro render_cmd(res) -%}
+```text
+{% if (res.stdout | default('') | trim) != '' %}{{ res.stdout | trim }}
+{% endif %}{% if (res.stderr | default('') | trim) != '' %}[stderr rc={{ res.rc | default('n/a') }}]
+{{ res.stderr | trim }}
+{% endif %}{% if (res.stdout | default('') | trim) == '' and (res.stderr | default('') | trim) == '' %}(aucune sortie, rc={{ res.rc | default('n/a') }})
+{% endif %}```
+{% endmacro -%}
+# Rapport d'inspection périmètre backup — {{ inventory_hostname }}
+
+- **Date de collecte (UTC/ISO8601)** : `{{ ansible_facts['date_time']['iso8601'] | default('N/A') }}`
+- **Hôte inventaire** : `{{ inventory_hostname }}`
+- **Mode** : lecture seule (aucun secret collecté)
+
+---
+
+## 1. Contenu et volumétrie de `/backup_digi`
+
+### Premier niveau (`ls -la /backup_digi`)
+
+{{ render_cmd(audit_backup_digi_ls) }}
+### Volumétrie (`du -sh /backup_digi/*`)
+
+{{ render_cmd(audit_backup_digi_du) }}
+---
+
+## 2. Répartition des données de services
+
+### `/home/haproxy`
+
+{{ render_cmd(audit_haproxy_du) }}
+### `/home/nextcloud` (hors `html/`)
+
+{{ render_cmd(audit_nextcloud_du) }}
+### Points de montage `df -hT`
+
+{{ render_cmd(audit_backup_df) }}
+### Comptes `agy`
+
+{{ render_cmd(audit_agy_du) }}
+---
+
+## 3. Cron `nextcloud` & fichiers système critiques
+
+### `/var/spool/cron/nextcloud`
+
+{{ render_cmd(audit_nextcloud_cron) }}
+### Fichiers système (`ls -la`)
+
+{{ render_cmd(audit_sys_files_ls) }}
