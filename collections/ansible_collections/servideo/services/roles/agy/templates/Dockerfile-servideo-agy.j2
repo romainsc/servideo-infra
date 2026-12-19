@@ -21,7 +21,11 @@ RUN curl -fsSL {{ agy_install_url }} | bash && \
 
 RUN { \
       echo 'Host *'; \
-      echo '  KexAlgorithms ^mlkem1024nistp384-sha384,mlkem768nistp256-sha256,mlkem768x25519-sha256,sntrup761x25519-sha512'; \
+      if [ "$(cat /proc/sys/crypto/fips_enabled 2>/dev/null || echo 0)" = "1" ]; then \
+        echo '  KexAlgorithms ^mlkem1024nistp384-sha384,mlkem768nistp256-sha256'; \
+      else \
+        echo '  KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,mlkem1024nistp384-sha384,mlkem768nistp256-sha256'; \
+      fi; \
       if ssh -Q key | grep -qx 'ssh-mldsa44-ed25519'; then \
         echo '  HostKeyAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
         echo '  PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \

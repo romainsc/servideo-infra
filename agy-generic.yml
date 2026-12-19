@@ -24,10 +24,10 @@
           - "secrets/ssh"
         agy_secret_files:
           - dest: "secrets/ssh/id_ecdsa_fips_github-agy"
-            content: "{{ lookup('file', agy_generic_ssh_key_file) }}"
+            content: "{{ lookup('file', agy_generic_ssh_key_file, rstrip=False) }}"
             mode: "0640"
           - dest: "secrets/ssh/id_ecdsa_fips_github-agy.pub"
-            content: "{{ lookup('file', agy_generic_ssh_key_file ~ '.pub', errors='ignore') | default('', true) }}"
+            content: "{{ lookup('file', agy_generic_ssh_key_file ~ '.pub', errors='ignore', rstrip=False) | default('', true) }}"
             mode: "0644"
           - dest: "secrets/ssh/known_hosts"
             content: "{{ vault_agy_generic_ssh_known_hosts | default('') }}"
