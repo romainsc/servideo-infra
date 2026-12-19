@@ -1,0 +1,98 @@
+---
+- name: Créer ou ajuster le volume logique {{ lv_vg }}/{{ lv_name }}
+  community.general.lvol:
+    vg: "{{ lv_vg }}"
+    lv: "{{ lv_name }}"
+    size: "{{ lv_size }}"
+    state: present
+    resizefs: true
+  become: true
+
+- name: Formater le volume logique {{ lv_vg }}/{{ lv_name }} en {{ lv_fstype }}
+  community.general.filesystem:
+    fstype: "{{ lv_fstype }}"
+    dev: "/dev/{{ lv_vg }}/{{ lv_name }}"
+  become: true
+
+- name: Vérifier si {{ lv_mountpoint }} est déjà un point de montage
+  ansible.builtin.command:
+    argv:
+      - mountpoint
+      - -q
+      - "{{ lv_mountpoint }}"
+  register: extra_lv_is_mounted
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Migrer les données existantes avant le premier montage de {{ lv_mountpoint }}
+  when: extra_lv_is_mounted.rc != 0
+  become: true
+  block:
+    - name: Vérifier si {{ lv_mountpoint }} existe et contient des données
+      ansible.builtin.shell: >-
+        test -d "{{ lv_mountpoint }}" && [ -n "$(ls -A "{{ lv_mountpoint }}" 2>/dev/null)" ]
+      register: extra_lv_has_data
+      changed_when: false
+      failed_when: false
+
+    - name: Quiescer le service utilisateur avant migration des données
+      ansible.builtin.systemd:
+        name: "{{ lv_systemd_unit_to_quiesce }}"
+        scope: user
+        state: stopped
+      become_user: "{{ lv_systemd_user }}"
+      failed_when: false
+      when:
+        - extra_lv_has_data.rc == 0
+        - (lv_systemd_unit_to_quiesce | default('') | length) > 0
+        - (lv_systemd_user | default('') | length) > 0
+
+    - name: Copier les données existantes vers /dev/{{ lv_vg }}/{{ lv_name }}
+      ansible.builtin.shell: |
+        set -eu
+        tmp_mnt="$(mktemp -d /tmp/extra_lv_migrate.XXXXXX)"
+        cleanup() {
+          umount "$tmp_mnt" 2>/dev/null || true
+          rmdir "$tmp_mnt" 2>/dev/null || true
+        }
+        trap cleanup EXIT
+        mount "/dev/{{ lv_vg }}/{{ lv_name }}" "$tmp_mnt"
+        cp -a "{{ lv_mountpoint }}/." "$tmp_mnt/"
+        find "{{ lv_mountpoint }}" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      when: extra_lv_has_data.rc == 0
+
+- name: Assurer l'existence et le montage persistant de {{ lv_mountpoint }}
+  ansible.posix.mount:
+    path: "{{ lv_mountpoint }}"
+    src: "/dev/{{ lv_vg }}/{{ lv_name }}"
+    fstype: "{{ lv_fstype }}"
+    opts: "{{ lv_mount_opts }}"
+    state: mounted
+  become: true
+
+- name: Appliquer les permissions sur {{ lv_mountpoint }}
+  ansible.builtin.file:
+    path: "{{ lv_mountpoint }}"
+    state: directory
+    owner: "{{ lv_owner | default(omit) }}"
+    group: "{{ lv_group | default(omit) }}"
+    mode: "{{ lv_mode }}"
+  become: true
+
+- name: Poser le contexte SELinux sur {{ lv_mountpoint }}
+  when: (lv_selinux_type | default('') | length) > 0
+  become: true
+  block:
+    - name: Déclarer le fcontext SELinux pour {{ lv_mountpoint }}
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t "{{ lv_selinux_type }}" "{{ lv_mountpoint }}(/.*)?"
+        || semanage fcontext -m -t "{{ lv_selinux_type }}" "{{ lv_mountpoint }}(/.*)?"
+      changed_when: false
+
+    - name: Appliquer restorecon sur {{ lv_mountpoint }}
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ lv_mountpoint }}"

@@ -1,0 +1,8 @@
+---
+lv_vg: "vg.vm"
+lv_fstype: "xfs"
+lv_mount_opts: "defaults"
+lv_mode: "0770"
+lv_selinux_type: ""
+lv_systemd_unit_to_quiesce: ""
+lv_systemd_user: ""

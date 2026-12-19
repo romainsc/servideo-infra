@@ -47,6 +47,12 @@ RUN printf '%s\n' \
       '  chmod 0600 /home/agy/.ssh/* 2>/dev/null || true' \
       '  chmod 0644 /home/agy/.ssh/*.pub /home/agy/.ssh/config /home/agy/.ssh/known_hosts 2>/dev/null || true' \
       'fi' \
+      'if [ -s /home/agy/.secrets/config/settings.json ]; then' \
+      '  mkdir -p /home/agy/.gemini/antigravity-cli' \
+      '  chmod 0700 /home/agy/.gemini/antigravity-cli' \
+      '  cp -f /home/agy/.secrets/config/settings.json /home/agy/.gemini/antigravity-cli/settings.json' \
+      '  chmod 0600 /home/agy/.gemini/antigravity-cli/settings.json' \
+      'fi' \
       'exec "$@"' \
       > /usr/local/bin/agy-entrypoint.sh && \
     chmod 0755 /usr/local/bin/agy-entrypoint.sh

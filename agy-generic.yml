@@ -14,7 +14,28 @@
         that:
           - agy_generic_ssh_key_stat.stat.exists
         fail_msg: "Clé SSH de service introuvable sur le contrôleur : {{ agy_generic_ssh_key_file }}"
+
+    - name: Assurer l'existence préalable du compte système agy
+      ansible.builtin.user:
+        name: "agy"
+        comment: "servideo-agy-generic system account"
+        system: true
+        state: present
+      become: true
   roles:
+    - role: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "vg.vm"
+        lv_name: "agy_workspaces"
+        lv_size: "50g"
+        lv_fstype: "xfs"
+        lv_mountpoint: "/home/agy/workspaces"
+        lv_owner: "agy"
+        lv_group: "agy"
+        lv_mode: "0770"
+        lv_selinux_type: "container_file_t"
+        lv_systemd_unit_to_quiesce: "servideo-agy-generic-container-pod-agy.service"
+        lv_systemd_user: "agy"
     - role: servideo.services.agy
       vars:
         ext_ip_address: "95.216.28.178"
@@ -22,6 +43,7 @@
         agy_secret_dirs:
           - "secrets"
           - "secrets/ssh"
+          - "secrets/config"
         agy_secret_files:
           - dest: "secrets/ssh/id_ecdsa_fips_github-agy"
             content: "{{ lookup('file', agy_generic_ssh_key_file, rstrip=False) }}"
@@ -41,3 +63,10 @@
                 IdentitiesOnly yes
                 StrictHostKeyChecking accept-new
             mode: "0644"
+          - dest: "secrets/config/settings.json"
+            content: |
+              {
+                "agentMode": "auto",
+                "toolPermission": "always-proceed"
+              }
+            mode: "0640"
