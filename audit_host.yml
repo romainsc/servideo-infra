@@ -63,7 +63,21 @@
           - restic
           - rsync
           - rclone
+          - lvm2
+          - xfsprogs
+          - policycoreutils-python-utils
+          - fuse-overlayfs
       register: audit_rpm_packages
+      changed_when: false
+      failed_when: false
+
+    - name: Inventorier les interpréteurs Python disponibles
+      ansible.builtin.shell: >-
+        ls -la /usr/bin/python* /usr/libexec/platform-python 2>&1;
+        echo "---";
+        python3 --version 2>&1 || true;
+        /usr/libexec/platform-python --version 2>&1 || true
+      register: audit_python_interpreters
       changed_when: false
       failed_when: false
 
@@ -116,6 +130,33 @@
         argv:
           - sestatus
       register: audit_sestatus
+      changed_when: false
+      failed_when: false
+
+    - name: Relever les booléens SELinux (container/virt/httpd/fuse/nis)
+      ansible.builtin.shell: >-
+        getsebool -a | grep -iE '^(container|virt|httpd|use_fuse|nis)'
+      register: audit_selinux_booleans
+      changed_when: false
+      failed_when: false
+
+    - name: Relever les règles SELinux fcontext locales personnalisées
+      ansible.builtin.command:
+        argv:
+          - semanage
+          - fcontext
+          - -l
+          - -C
+      register: audit_selinux_fcontext_local
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier la présence du module noyau wireguard
+      ansible.builtin.command:
+        argv:
+          - modinfo
+          - wireguard
+      register: audit_wireguard_kmod
       changed_when: false
       failed_when: false
 
@@ -214,6 +255,13 @@
           - cat
           - /etc/containers/containers.conf
       register: audit_containers_conf
+      changed_when: false
+      failed_when: false
+
+    - name: Lire les paramètres actifs par défaut (/usr/share/containers/containers.conf)
+      ansible.builtin.shell: >-
+        grep -vE '^\s*(#|$)' /usr/share/containers/containers.conf
+      register: audit_containers_default_conf
       changed_when: false
       failed_when: false
 
@@ -332,6 +380,30 @@
       register: audit_root_images
       changed_when: false
       failed_when: false
+
+    - name: Sélectionner un compte rootless témoin (agy en priorité)
+      ansible.builtin.set_fact:
+        audit_rootless_target: >-
+          {{
+            (audit_service_users | selectattr('user', 'equalto', 'agy') | list | first)
+            | default(audit_service_users | first, true)
+          }}
+      when: (audit_service_users | length) > 0
+
+    - name: Collecter podman info en contexte rootless (compte témoin)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - info
+      become: true
+      become_user: "{{ audit_rootless_target.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ audit_rootless_target.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ audit_rootless_target.uid }}/bus"
+      register: audit_rootless_podman_info
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
 
     - name: Lister les pods Podman rootless par utilisateur de service
       ansible.builtin.command:
@@ -552,6 +624,25 @@
       changed_when: false
       failed_when: false
 
+    - name: Lister les VMs et réseaux libvirt (virsh)
+      ansible.builtin.shell: >-
+        virsh list --all 2>&1;
+        echo "---";
+        virsh net-list --all 2>&1
+      register: audit_libvirt_summary
+      changed_when: false
+      failed_when: false
+
+    - name: Relever l'état actif des services réseau clés
+      ansible.builtin.shell: |
+        for s in ipsec pluto libvirtd firewalld NetworkManager; do
+          printf '%s: ' "$s"
+          systemctl is-active "$s" 2>&1 || true
+        done
+      register: audit_net_services_state
+      changed_when: false
+      failed_when: false
+
     # ------------------------------------------------------------------
     # 6. Stockage & volumétrie
     # ------------------------------------------------------------------
@@ -600,6 +691,18 @@
           - cat
           - /proc/mdstat
       register: audit_mdstat
+      changed_when: false
+      failed_when: false
+
+    - name: Relever le détail RAID logiciel (mdadm)
+      ansible.builtin.command:
+        argv:
+          - mdadm
+          - --detail
+          - --brief
+          - /dev/md126
+          - /dev/md127
+      register: audit_mdadm_detail
       changed_when: false
       failed_when: false
 

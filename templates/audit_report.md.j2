@@ -37,6 +37,9 @@
 ### Paquets clés (`rpm -q`)
 
 {{ render_cmd(audit_rpm_packages) }}
+### Interpréteurs Python disponibles
+
+{{ render_cmd(audit_python_interpreters) }}
 ### CPU (`lscpu`)
 
 {{ render_cmd(audit_lscpu) }}
@@ -55,6 +58,15 @@
 ### SELinux (`sestatus`)
 
 {{ render_cmd(audit_sestatus) }}
+### Booléens SELinux (`container`/`virt`/`httpd`/`fuse`/`nis`)
+
+{{ render_cmd(audit_selinux_booleans) }}
+### Règles SELinux `fcontext` locales (`semanage fcontext -l -C`)
+
+{{ render_cmd(audit_selinux_fcontext_local) }}
+### Module noyau WireGuard (`modinfo wireguard`)
+
+{{ render_cmd(audit_wireguard_kmod) }}
 ### Version OpenSSH (`ssh -V`)
 
 {{ render_cmd(audit_ssh_version) }}
@@ -89,6 +101,9 @@
 ### `/etc/containers/containers.conf`
 
 {{ render_cmd(audit_containers_conf) }}
+### Défauts actifs `/usr/share/containers/containers.conf`
+
+{{ render_cmd(audit_containers_default_conf) }}
 ### Périphériques `/dev/net/tun` et `/dev/fuse`
 
 {{ render_cmd(audit_devices_tun_fuse) }}
@@ -132,6 +147,9 @@
 ### 4.2 Contextes rootless par utilisateur de service
 
 {% if (audit_service_users | default([]) | length) > 0 -%}
+#### `podman info` rootless (compte témoin : `{{ audit_rootless_target.user }}`)
+
+{{ render_cmd(audit_rootless_podman_info) }}
 {% for u in audit_service_users -%}
 #### Utilisateur `{{ u.user }}` (UID `{{ u.uid }}`)
 
@@ -183,6 +201,12 @@
 ### Résolution DNS (`/etc/resolv.conf`)
 
 {{ render_cmd(audit_resolv_conf) }}
+### VMs et réseaux `libvirt` (`virsh`)
+
+{{ render_cmd(audit_libvirt_summary) }}
+### État des services réseau clés (`systemctl is-active`)
+
+{{ render_cmd(audit_net_services_state) }}
 ### Ports en écoute (`ss -tulpn`)
 
 {{ render_cmd(audit_ss_ports) }}
@@ -208,6 +232,9 @@
 ### État RAID logiciel (`/proc/mdstat`)
 
 {{ render_cmd(audit_mdstat) }}
+### Détail RAID logiciel (`mdadm --detail --brief`)
+
+{{ render_cmd(audit_mdadm_detail) }}
 ### Table de montage (`/etc/fstab`)
 
 {{ render_cmd(audit_fstab) }}
