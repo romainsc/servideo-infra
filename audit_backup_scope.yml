@@ -1,0 +1,86 @@
+---
+# Playbook d'inspection 100 % lecture seule du périmètre de sauvegarde sur hetzner001.
+# Aucune modification système sur les hôtes cibles ; aucun contenu de clé ou secret lu.
+
+- name: Inspection lecture seule des données à sauvegarder
+  hosts: hetzners
+  gather_facts: true
+  become: true
+
+  tasks:
+    - name: Lister le contenu de premier niveau de /backup_digi
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - /backup_digi
+      register: audit_backup_digi_ls
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la volumétrie des sous-répertoires de /backup_digi
+      ansible.builtin.shell: du -sh /backup_digi/* 2>/dev/null || true
+      register: audit_backup_digi_du
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la répartition de /home/haproxy (hors contenu sensible)
+      ansible.builtin.shell: >-
+        du -sh /home/haproxy/.local/share/containers /home/haproxy/haproxy /home/haproxy/certs /home/haproxy/letsencrypt-private /home/haproxy/letsencrypt-challenges 2>/dev/null || true
+      register: audit_haproxy_du
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la répartition de /home/nextcloud (hors html qui est un LV dédié 1,6 To)
+      ansible.builtin.shell: >-
+        du -sh /home/nextcloud/database /home/nextcloud/apache2 /home/nextcloud/.local/share/containers /home/nextcloud/base*.sql 2>/dev/null || true
+      register: audit_nextcloud_du
+      changed_when: false
+      failed_when: false
+
+    - name: Relever l'occupation df des points de montage Nextcloud et /backup_digi
+      ansible.builtin.command:
+        argv:
+          - df
+          - -hT
+          - /home/nextcloud/html
+          - /backup_digi
+      register: audit_backup_df
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la volumétrie des comptes agy (hors cache containers)
+      ansible.builtin.shell: >-
+        for u in agy agyha; do
+          if id "$u" >/dev/null 2>&1; then
+            echo "=== $u ==="
+            du -sh "/home/$u/gemini" "/home/$u/workspaces" "/home/$u/git" "/home/$u/.local/share/containers" 2>/dev/null || true
+          fi
+        done
+      register: audit_agy_du
+      changed_when: false
+      failed_when: false
+
+    - name: Lire le cron utilisateur nextcloud (/var/spool/cron/nextcloud)
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /var/spool/cron/nextcloud
+      register: audit_nextcloud_cron
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les fichiers de configuration système critiques (sans lire les secrets)
+      ansible.builtin.shell: >-
+        ls -la /etc/ipsec.conf /etc/ipsec.secrets /etc/ipsec.d /etc/subuid /etc/subgid /etc/fstab 2>/dev/null || true
+      register: audit_sys_files_ls
+      changed_when: false
+      failed_when: false
+
+    - name: Générer le rapport d'inspection backup localement
+      ansible.builtin.template:
+        src: templates/audit_backup_report.md.j2
+        dest: "{{ audit_output_file | default('./audit-backup-' + inventory_hostname + '.md') }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false
