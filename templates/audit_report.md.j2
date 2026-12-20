@@ -37,6 +37,30 @@
 ### Paquets clés (`rpm -q`)
 
 {{ render_cmd(audit_rpm_packages) }}
+### CPU (`lscpu`)
+
+{{ render_cmd(audit_lscpu) }}
+### Périphériques PCI (`lspci`)
+
+{{ render_cmd(audit_lspci) }}
+### Résumé matériel / BIOS (DMI sans numéro de série ni UUID)
+
+{{ render_cmd(audit_dmi_summary) }}
+### Mode FIPS noyau (`/proc/sys/crypto/fips_enabled`)
+
+{{ render_cmd(audit_fips_enabled) }}
+### Politique cryptographique (`update-crypto-policies --show`)
+
+{{ render_cmd(audit_crypto_policy) }}
+### SELinux (`sestatus`)
+
+{{ render_cmd(audit_sestatus) }}
+### Version OpenSSH (`ssh -V`)
+
+{{ render_cmd(audit_ssh_version) }}
+### Politique effective `sshd -T` (paramètres non sensibles)
+
+{{ render_cmd(audit_sshd_policy) }}
 ---
 
 ## 2. Podman & Quadlet
@@ -50,6 +74,24 @@
 ### `podman info`
 
 {{ render_cmd(audit_podman_info) }}
+### Paramètres noyau (`sysctl` namespaces / inotify / réseau)
+
+{{ render_cmd(audit_sysctl) }}
+### `/etc/subuid`
+
+{{ render_cmd(audit_subuid) }}
+### `/etc/subgid`
+
+{{ render_cmd(audit_subgid) }}
+### `/etc/containers/storage.conf`
+
+{{ render_cmd(audit_containers_storage_conf) }}
+### `/etc/containers/containers.conf`
+
+{{ render_cmd(audit_containers_conf) }}
+### Périphériques `/dev/net/tun` et `/dev/fuse`
+
+{{ render_cmd(audit_devices_tun_fuse) }}
 ---
 
 ## 3. Utilisateurs de service & lingering
@@ -132,6 +174,15 @@
 ### Interfaces réseau (`ip -br addr`)
 
 {{ render_cmd(audit_ip_addr) }}
+### Table de routage (`ip route show`)
+
+{{ render_cmd(audit_ip_route) }}
+### Connexions NetworkManager (`nmcli`)
+
+{{ render_cmd(audit_nmcli_con) }}
+### Résolution DNS (`/etc/resolv.conf`)
+
+{{ render_cmd(audit_resolv_conf) }}
 ### Ports en écoute (`ss -tulpn`)
 
 {{ render_cmd(audit_ss_ports) }}
@@ -145,12 +196,24 @@
 ### Périphériques blocs (`lsblk`)
 
 {{ render_cmd(audit_lsblk) }}
+### Volumes physiques LVM (`pvs`)
+
+{{ render_cmd(audit_pvs) }}
 ### Groupes de volumes LVM (`vgs`)
 
 {{ render_cmd(audit_vgs) }}
-### Volumes logiques LVM (`lvs`)
+### Volumes logiques LVM détaillés (`lvs -a -o +devices,segtype,stripes`)
 
 {{ render_cmd(audit_lvs) }}
+### État RAID logiciel (`/proc/mdstat`)
+
+{{ render_cmd(audit_mdstat) }}
+### Table de montage (`/etc/fstab`)
+
+{{ render_cmd(audit_fstab) }}
+### Identifiants stables des disques (`/dev/disk/by-id`)
+
+{{ render_cmd(audit_disk_by_id) }}
 ### Systèmes de fichiers (`df -hT`)
 
 {{ render_cmd(audit_df) }}

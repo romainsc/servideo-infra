@@ -67,6 +67,74 @@
       changed_when: false
       failed_when: false
 
+    - name: Relever l'architecture CPU (lscpu)
+      ansible.builtin.command:
+        argv:
+          - lscpu
+      register: audit_lscpu
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les périphériques PCI (lspci)
+      ansible.builtin.command:
+        argv:
+          - lspci
+      register: audit_lspci
+      changed_when: false
+      failed_when: false
+
+    - name: Relever les métadonnées DMI/BIOS non sensibles (sans numéro de série ni UUID)
+      ansible.builtin.shell: |
+        for field in system-manufacturer system-product-name baseboard-manufacturer baseboard-product-name bios-vendor bios-version bios-release-date; do
+          printf '%s: ' "$field"
+          dmidecode -s "$field" 2>/dev/null | head -n 1 || echo "N/A"
+        done
+      register: audit_dmi_summary
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier l'état FIPS du noyau
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /proc/sys/crypto/fips_enabled
+      register: audit_fips_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier la politique cryptographique système
+      ansible.builtin.command:
+        argv:
+          - update-crypto-policies
+          - --show
+      register: audit_crypto_policy
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier le statut SELinux
+      ansible.builtin.command:
+        argv:
+          - sestatus
+      register: audit_sestatus
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier la version OpenSSH
+      ansible.builtin.command:
+        argv:
+          - ssh
+          - -V
+      register: audit_ssh_version
+      changed_when: false
+      failed_when: false
+
+    - name: Relever la politique effective sshd (paramètres non sensibles)
+      ansible.builtin.shell: >-
+        sshd -T | grep -iE '^(port|permitrootlogin|passwordauthentication|pubkeyauthentication|kexalgorithms|hostkeyalgorithms|pubkeyaccepted|ciphers|macs) '
+      register: audit_sshd_policy
+      changed_when: false
+      failed_when: false
+
     # ------------------------------------------------------------------
     # 2. Podman & Quadlet
     # ------------------------------------------------------------------
@@ -100,6 +168,66 @@
       changed_when: false
       failed_when: false
 
+    - name: Relever les sysctl utiles aux conteneurs rootless et réseau
+      ansible.builtin.command:
+        argv:
+          - sysctl
+          - user.max_user_namespaces
+          - fs.inotify.max_user_instances
+          - fs.inotify.max_user_watches
+          - net.ipv4.ip_forward
+          - net.ipv4.ping_group_range
+      register: audit_sysctl
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/subuid
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/subuid
+      register: audit_subuid
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/subgid
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/subgid
+      register: audit_subgid
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/containers/storage.conf
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/containers/storage.conf
+      register: audit_containers_storage_conf
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/containers/containers.conf
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/containers/containers.conf
+      register: audit_containers_conf
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier la présence et les permissions de /dev/net/tun et /dev/fuse
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - /dev/net/tun
+          - /dev/fuse
+      register: audit_devices_tun_fuse
+      changed_when: false
+      failed_when: false
+
     # ------------------------------------------------------------------
     # 3. Utilisateurs de service & lingering
     # ------------------------------------------------------------------
@@ -129,7 +257,7 @@
           {{
             (
               (audit_linger_dir.stdout_lines | default([]) if (audit_linger_dir.rc | default(1)) == 0 else [])
-              + ['nextcloud', 'haproxy', 'lasaillante', 'dns', 'coredns', 'git']
+              + ['nextcloud', 'haproxy', 'lasaillante', 'dns', 'coredns', 'git', 'agy', 'agyweb', 'agyha', 'agyocp', 'agyperso', 'agylore', 'rhokp']
             )
             | map('trim')
             | reject('equalto', '')
@@ -392,6 +520,38 @@
       changed_when: false
       failed_when: false
 
+    - name: Relever la table de routage (ip route show)
+      ansible.builtin.command:
+        argv:
+          - ip
+          - route
+          - show
+      register: audit_ip_route
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les connexions NetworkManager (nmcli)
+      ansible.builtin.command:
+        argv:
+          - nmcli
+          - -t
+          - -f
+          - NAME,TYPE,DEVICE,STATE
+          - con
+          - show
+      register: audit_nmcli_con
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/resolv.conf
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/resolv.conf
+      register: audit_resolv_conf
+      changed_when: false
+      failed_when: false
+
     # ------------------------------------------------------------------
     # 6. Stockage & volumétrie
     # ------------------------------------------------------------------
@@ -400,8 +560,18 @@
         argv:
           - lsblk
           - -o
-          - NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL
+          - NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,UUID
       register: audit_lsblk
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les volumes physiques LVM (pvs)
+      ansible.builtin.command:
+        argv:
+          - pvs
+          - -o
+          - +pv_used,pv_free,dev_size
+      register: audit_pvs
       changed_when: false
       failed_when: false
 
@@ -413,11 +583,42 @@
       changed_when: false
       failed_when: false
 
-    - name: Lister les volumes logiques LVM (lvs)
+    - name: Lister les volumes logiques LVM détaillés (lvs)
       ansible.builtin.command:
         argv:
           - lvs
+          - -a
+          - -o
+          - +devices,segtype,stripes
       register: audit_lvs
+      changed_when: false
+      failed_when: false
+
+    - name: Lire l'état RAID logiciel (/proc/mdstat)
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /proc/mdstat
+      register: audit_mdstat
+      changed_when: false
+      failed_when: false
+
+    - name: Lire /etc/fstab
+      ansible.builtin.command:
+        argv:
+          - cat
+          - /etc/fstab
+      register: audit_fstab
+      changed_when: false
+      failed_when: false
+
+    - name: Lister les identifiants stables des disques (/dev/disk/by-id)
+      ansible.builtin.command:
+        argv:
+          - ls
+          - -la
+          - /dev/disk/by-id
+      register: audit_disk_by_id
       changed_when: false
       failed_when: false
 
