@@ -67,6 +67,7 @@
           - xfsprogs
           - policycoreutils-python-utils
           - fuse-overlayfs
+          - smartmontools
       register: audit_rpm_packages
       changed_when: false
       failed_when: false
@@ -381,6 +382,16 @@
       changed_when: false
       failed_when: false
 
+    - name: Mesurer l'espace Podman (root, podman system df)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - system
+          - df
+      register: audit_root_podman_df
+      changed_when: false
+      failed_when: false
+
     - name: Sélectionner un compte rootless témoin (agy en priorité)
       ansible.builtin.set_fact:
         audit_rootless_target: >-
@@ -463,6 +474,25 @@
         XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
       register: audit_user_images
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Mesurer l'espace Podman rootless par utilisateur de service (podman system df)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - system
+          - df
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ item.uid }}/bus"
+      register: audit_user_podman_df
       changed_when: false
       failed_when: false
       when: (audit_service_users | length) > 0
@@ -737,6 +767,54 @@
     - name: Mesurer la volumétrie des répertoires /home/*
       ansible.builtin.shell: du -sh /home/*
       register: audit_du_home
+      changed_when: false
+      failed_when: false
+
+    - name: Mesurer la volumétrie de /home/* sur vg.vm-home uniquement (du -xh --max-depth=1)
+      ansible.builtin.shell: du -xh --max-depth=1 /home 2>/dev/null | sort -hr
+      register: audit_du_home_local
+      changed_when: false
+      failed_when: false
+
+    - name: Ventiler l'espace disque des comptes de service hors sous-montages (du -xh --max-depth=2)
+      ansible.builtin.shell: >-
+        du -xh --max-depth=2 "{{ item.home }}" 2>/dev/null | sort -hr | head -n 20
+      loop: "{{ audit_service_users }}"
+      loop_control:
+        label: "{{ item.user }}"
+      register: audit_user_du_local
+      changed_when: false
+      failed_when: false
+      when: (audit_service_users | length) > 0
+
+    - name: Ventiler l'espace disque de /var hors sous-montages (du -xh --max-depth=2, top 30)
+      ansible.builtin.shell: du -xh --max-depth=2 /var 2>/dev/null | sort -hr | head -n 30
+      register: audit_du_var
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier le support DISCARD/TRIM des volumes blocs (lsblk -D)
+      ansible.builtin.command:
+        argv:
+          - lsblk
+          - -D
+          - -o
+          - NAME,DISC-GRAN,DISC-MAX,MOUNTPOINT
+      register: audit_lsblk_discard
+      changed_when: false
+      failed_when: false
+
+    - name: Relever la santé SMART des disques physiques (sans numéro de série)
+      ansible.builtin.shell: |
+        if command -v smartctl >/dev/null 2>&1; then
+          for d in /dev/sda /dev/sdb; do
+            echo "=== $d ==="
+            smartctl -H -A "$d" 2>&1 || true
+          done
+        else
+          echo "smartctl non installe (paquet smartmontools absent)"
+        fi
+      register: audit_smart_health
       changed_when: false
       failed_when: false
 

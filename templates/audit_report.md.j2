@@ -144,6 +144,9 @@
 #### Images (`podman images`)
 
 {{ render_cmd(audit_root_images) }}
+#### Espace Podman (`podman system df`)
+
+{{ render_cmd(audit_root_podman_df) }}
 ### 4.2 Contextes rootless par utilisateur de service
 
 {% if (audit_service_users | default([]) | length) > 0 -%}
@@ -162,6 +165,9 @@
 ##### Images (`podman images`)
 
 {{ render_cmd(audit_user_images.results[loop.index0]) }}
+##### Espace Podman (`podman system df`)
+
+{{ render_cmd(audit_user_podman_df.results[loop.index0]) }}
 ##### Unités `systemctl --user` (services)
 
 {{ render_cmd(audit_user_units.results[loop.index0]) }}
@@ -247,6 +253,29 @@
 ### Volumétrie `/home/*` (`du -sh`)
 
 {{ render_cmd(audit_du_home) }}
+### Volumétrie `/home/*` sur `vg.vm-home` uniquement (`du -xh --max-depth=1 /home`)
+
+{{ render_cmd(audit_du_home_local) }}
+### Ventilation `/home/<service>` hors sous-montages (`du -xh --max-depth=2`, top 20)
+
+{% if (audit_service_users | default([]) | length) > 0 -%}
+{% for u in audit_service_users -%}
+#### `{{ u.home }}`
+
+{{ render_cmd(audit_user_du_local.results[loop.index0]) }}
+{% endfor -%}
+{% else -%}
+*(Aucun compte de service à ventiler.)*
+{% endif %}
+### Ventilation `/var` hors sous-montages (`du -xh --max-depth=2 /var`, top 30)
+
+{{ render_cmd(audit_du_var) }}
+### Support DISCARD/TRIM (`lsblk -D`)
+
+{{ render_cmd(audit_lsblk_discard) }}
+### Santé SMART des disques (`/dev/sda`, `/dev/sdb` — sans numéro de série)
+
+{{ render_cmd(audit_smart_health) }}
 ---
 
 ## 7. Timers, cron & sauvegardes
