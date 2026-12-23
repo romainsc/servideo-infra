@@ -26,11 +26,14 @@
     - service_state == "present"
     - (servideo_git_persistent_dirs | default([]) | length) > 0
   block:
+    # 0755 requis pour que l'utilisateur interne git (UID/GID 1000, hors groupe 0)
+    # puisse traverser /data (0:0) vers /data/repos ; /home/git (0700) isole l'hôte
+    # et /data/ssh reste en 0700.
     - name: Créer les répertoires persistants sans copie de contenu
       ansible.builtin.file:
         path: "{{ servideo_git_user_data.home }}/{{ item }}"
         state: directory
-        mode: '0770'
+        mode: '0755'
       loop: "{{ servideo_git_persistent_dirs }}"
       become: true
       become_user: "{{ service_user }}"
