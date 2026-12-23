@@ -11,7 +11,7 @@ service_state: "present"
 # Répertoire de build (slash final obligatoire car servideo.pod.service/tasks/build.yml
 # concatène {{ build_basedir }}{{ builddir }}/{{ item }})
 build_basedir: "/tmp/"
-builddir: "build"
+builddir: "build-{{ service_user }}"
 
 # Image construite localement via templates/Dockerfile-servideo-git.j2
 container_images_to_build:

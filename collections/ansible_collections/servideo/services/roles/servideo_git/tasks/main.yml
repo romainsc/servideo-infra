@@ -13,6 +13,15 @@
       become: true
       register: servideo_git_user_data
 
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ servideo_git_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
     - name: Créer les répertoires persistants sans copie de contenu
       ansible.builtin.file:
         path: "{{ servideo_git_user_data.home }}/{{ item }}"
