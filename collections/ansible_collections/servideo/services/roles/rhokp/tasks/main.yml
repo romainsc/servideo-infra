@@ -1,0 +1,138 @@
+---
+# Rôle servideo-rhokp (E2.11) :
+# - Provisionne un LV XFS RAID1 de 100 Go sur ~/.local/share/containers
+# - Oriente TMPDIR / containers.conf [engine].tmp_dir sur le LV (évite de saturer /var)
+# - Injecte ACCESS_KEY en Secret Kubernetes (podman kube play) sans exposition en clair
+# - Lance le pull ~50 Go en asynchrone pendant la préparation hôte via servideo.pod.service
+
+- name: Préparer l'environnement hôte de servideo-rhokp
+  when: service_state == "present"
+  block:
+    - name: Vérifier la présence locale du fichier rhokp-accesskey
+      ansible.builtin.stat:
+        path: "{{ rhokp_access_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: _rhokp_key_stat
+
+    - name: Valider l'existence de rhokp-accesskey sur le contrôleur
+      ansible.builtin.assert:
+        that:
+          - _rhokp_key_stat.stat.exists
+        fail_msg: "Fichier de clé d'accès RHOKP introuvable : {{ rhokp_access_key_file }}"
+
+    - name: Lire la clé d'accès RHOKP depuis le contrôleur
+      ansible.builtin.set_fact:
+        _rhokp_access_key: "{{ lookup('file', rhokp_access_key_file) | trim }}"
+      no_log: true
+
+    - name: Valider que la clé d'accès RHOKP n'est pas vide
+      ansible.builtin.assert:
+        that:
+          - (_rhokp_access_key | length) > 0
+        fail_msg: "Le fichier de clé d'accès RHOKP est vide : {{ rhokp_access_key_file }}"
+      no_log: true
+
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: rhokp_user_data
+
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ rhokp_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer l'arborescence utilisateur pour le LV conteneurs et containers.conf
+      ansible.builtin.file:
+        path: "{{ rhokp_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - ".local"
+        - ".local/share"
+        - ".config"
+        - ".config/containers"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Provisionner le LV RAID1 pour le stockage Podman de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ rhokp_lv_vg }}"
+        lv_name: "{{ service_user }}_containers"
+        lv_size: "{{ rhokp_containers_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ rhokp_user_data.home }}/.local/share/containers"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0700"
+        lv_selinux_type: ""
+      when: rhokp_manage_containers_lv | bool
+
+    - name: Créer le répertoire temporaire Podman sur le LV dédié (protège /var)
+      ansible.builtin.file:
+        path: "{{ rhokp_user_data.home }}/.local/share/containers/tmp"
+        state: directory
+        mode: '0700'
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Configurer containers.conf [engine].tmp_dir sur le LV dédié
+      ansible.builtin.copy:
+        content: |
+          [engine]
+          tmp_dir = "{{ rhokp_user_data.home }}/.local/share/containers/tmp"
+        dest: "{{ rhokp_user_data.home }}/.config/containers/containers.conf"
+        mode: '0644'
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Créer le répertoire privé de secrets RHOKP
+      ansible.builtin.file:
+        path: "{{ rhokp_user_data.home }}/secrets"
+        state: directory
+        mode: '0700'
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer le manifest Kubernetes Secret pour ACCESS_KEY
+      ansible.builtin.copy:
+        content: >-
+          {{
+            {
+              'apiVersion': 'v1',
+              'kind': 'Secret',
+              'metadata': { 'name': rhokp_secret_name },
+              'type': 'Opaque',
+              'data': { 'access_key': _rhokp_access_key | b64encode }
+            } | to_nice_yaml(indent=2)
+          }}
+        dest: "{{ rhokp_user_data.home }}/secrets/rhokp-secret.yaml"
+        mode: '0600'
+      become: true
+      become_user: "{{ service_user }}"
+      register: rhokp_secret_manifest
+      no_log: true
+
+    - name: Exposer TMPDIR et le manifest Secret à servideo.pod.service
+      ansible.builtin.set_fact:
+        container_pull_tmpdir: "{{ rhokp_user_data.home }}/.local/share/containers/tmp"
+        kube_secret_manifests:
+          - name: "{{ rhokp_secret_name }}"
+            path: "{{ rhokp_user_data.home }}/secrets/rhokp-secret.yaml"
+            changed: "{{ rhokp_secret_manifest.changed | bool }}"
+      no_log: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service

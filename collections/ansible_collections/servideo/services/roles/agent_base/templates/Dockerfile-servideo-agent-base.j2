@@ -9,66 +9,86 @@ RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman |
     rm -rf /var/cache/dnf && \
     fc-cache -f
 
-# 2. GitHub CLI (gh)
-RUN set -eu && \
-    GH_VER="{{ agent_gh_version | default('') }}" && \
-    if [ -z "$GH_VER" ]; then \
-      GH_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest | sed 's#.*/tag/v##')" ; \
-    fi && \
-    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VER}/gh_${GH_VER}_linux_amd64.tar.gz" -o /tmp/gh.tar.gz && \
-    tar -xzf /tmp/gh.tar.gz -C /tmp && \
-    install -m 0755 "/tmp/gh_${GH_VER}_linux_amd64/bin/gh" /usr/local/bin/gh && \
-    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VER}_linux_amd64" && \
-    /usr/local/bin/gh --version
-
-# 3. uv + ansible-core (avec ansible-lint) partagé pour toutes les instances
-RUN set -eu && \
-    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh && \
-    chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx && \
-{% if agent_install_ansible_core | default(true) | bool %}
-    mkdir -p /opt/uv/tools && \
-    UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin /usr/local/bin/uv tool install ansible-core --with ansible-lint && \
-    chmod -R a+rX /opt/uv && \
-    /usr/local/bin/ansible-playbook --version && \
-{% endif %}
-    /usr/local/bin/uv --version
-
+# 2. Installations parallélisées : gh, uv (+ ansible-core), pandoc, TinyTeX, mmdc
+RUN set -eu; \
+    mkdir -p /tmp/build-logs /etc/servideo; \
+    failed=0; \
+    ( \
+      set -eu; \
+      GH_VER="{{ agent_gh_version | default('') }}"; \
+      if [ -z "$GH_VER" ]; then \
+        GH_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest | sed 's#.*/tag/v##')"; \
+      fi; \
+      mkdir -p /tmp/gh_extract; \
+      curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VER}/gh_${GH_VER}_linux_amd64.tar.gz" -o /tmp/gh.tar.gz; \
+      tar -xzf /tmp/gh.tar.gz -C /tmp/gh_extract; \
+      install -m 0755 "/tmp/gh_extract/gh_${GH_VER}_linux_amd64/bin/gh" /usr/local/bin/gh; \
+      rm -rf /tmp/gh.tar.gz /tmp/gh_extract \
+    ) > /tmp/build-logs/gh.log 2>&1 & \
+    PID_GH=$!; \
+    ( \
+      set -eu; \
+      curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh; \
+      chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx{% if agent_install_ansible_core | default(true) | bool %}; \
+      mkdir -p /opt/uv/tools; \
+      UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin /usr/local/bin/uv tool install ansible-core --with ansible-lint; \
+      chmod -R a+rX /opt/uv{% endif %} \
+    ) > /tmp/build-logs/uv.log 2>&1 & \
+    PID_UV=$!; \
 {% if agent_install_docs_toolchain | default(true) | bool %}
-# 4. Chaîne documentaire : pandoc + TinyTeX (xelatex) + rendu diagrammes (mmdc + graphviz)
-RUN set -eu && \
-    PANDOC_VER="{{ agent_pandoc_version | default('') }}" && \
-    if [ -z "$PANDOC_VER" ]; then \
-      PANDOC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/jgm/pandoc/releases/latest | sed 's#.*/tag/##')" ; \
-    fi && \
-    curl -fsSL "https://github.com/jgm/pandoc/releases/download/${PANDOC_VER}/pandoc-${PANDOC_VER}-linux-amd64.tar.gz" -o /tmp/pandoc.tar.gz && \
-    tar -xzf /tmp/pandoc.tar.gz -C /tmp && \
-    install -m 0755 "/tmp/pandoc-${PANDOC_VER}/bin/pandoc" /usr/local/bin/pandoc && \
-    rm -rf /tmp/pandoc.tar.gz "/tmp/pandoc-${PANDOC_VER}" && \
-    /usr/local/bin/pandoc --version
-
-RUN set -eu && \
-    curl -fsSL "https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1-linux-x86_64.tar.xz" -o /tmp/tinytex.tar.xz && \
-    tar -xJf /tmp/tinytex.tar.xz -C /opt && \
-    rm -f /tmp/tinytex.tar.xz && \
-    rm -rf /opt/TinyTeX && \
-    mv /opt/.TinyTeX /opt/TinyTeX && \
-    /opt/TinyTeX/bin/x86_64-linux/tlmgr postaction install script xetex && \
-    /opt/TinyTeX/bin/x86_64-linux/tlmgr option sys_bin /usr/local/bin && \
-    /opt/TinyTeX/bin/x86_64-linux/tlmgr path add && \
-    /opt/TinyTeX/bin/x86_64-linux/tlmgr install {{ agent_tinytex_packages | join(' ') }} && \
-    chmod -R a+rX /opt/TinyTeX && \
-    /usr/local/bin/xelatex --version
-
-RUN set -eu && \
-    mkdir -p /opt/puppeteer /etc/servideo && \
-    PUPPETEER_CACHE_DIR=/opt/puppeteer npm install -g @mermaid-js/mermaid-cli && \
-    npm cache clean --force && \
-    chmod -R a+rX /opt/puppeteer && \
-    printf '%s\n' '{"args":["--no-sandbox","--disable-setuid-sandbox","--disable-dev-shm-usage"]}' > /etc/servideo/puppeteer-config.json && \
-    chmod 0644 /etc/servideo/puppeteer-config.json && \
-    mmdc --version && \
-    dot -V
+    ( \
+      set -eu; \
+      PANDOC_VER="{{ agent_pandoc_version | default('') }}"; \
+      if [ -z "$PANDOC_VER" ]; then \
+        PANDOC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/jgm/pandoc/releases/latest | sed 's#.*/tag/##')"; \
+      fi; \
+      mkdir -p /tmp/pandoc_extract; \
+      curl -fsSL "https://github.com/jgm/pandoc/releases/download/${PANDOC_VER}/pandoc-${PANDOC_VER}-linux-amd64.tar.gz" -o /tmp/pandoc.tar.gz; \
+      tar -xzf /tmp/pandoc.tar.gz -C /tmp/pandoc_extract; \
+      install -m 0755 "/tmp/pandoc_extract/pandoc-${PANDOC_VER}/bin/pandoc" /usr/local/bin/pandoc; \
+      rm -rf /tmp/pandoc.tar.gz /tmp/pandoc_extract \
+    ) > /tmp/build-logs/pandoc.log 2>&1 & \
+    PID_PANDOC=$!; \
+    ( \
+      set -eu; \
+      curl -fsSL "https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1-linux-x86_64.tar.xz" -o /tmp/tinytex.tar.xz; \
+      tar -xJf /tmp/tinytex.tar.xz -C /opt; \
+      rm -f /tmp/tinytex.tar.xz; \
+      rm -rf /opt/TinyTeX; \
+      mv /opt/.TinyTeX /opt/TinyTeX; \
+      /opt/TinyTeX/bin/x86_64-linux/tlmgr postaction install script xetex; \
+      /opt/TinyTeX/bin/x86_64-linux/tlmgr install {{ agent_tinytex_packages | join(' ') }} \
+    ) > /tmp/build-logs/tinytex.log 2>&1 & \
+    PID_TINYTEX=$!; \
+    ( \
+      set -eu; \
+      mkdir -p /opt/puppeteer; \
+      PUPPETEER_CACHE_DIR=/opt/puppeteer npm install -g @mermaid-js/mermaid-cli; \
+      npm cache clean --force; \
+      printf '%s\n' '{"args":["--no-sandbox","--disable-setuid-sandbox","--disable-dev-shm-usage"]}' > /etc/servideo/puppeteer-config.json; \
+      chmod 0644 /etc/servideo/puppeteer-config.json \
+    ) > /tmp/build-logs/mmdc.log 2>&1 & \
+    PID_MMDC=$!; \
 {% endif %}
+    wait "$PID_GH" || { echo "=== FAILED: gh ===" >&2; cat /tmp/build-logs/gh.log >&2; failed=1; }; \
+    wait "$PID_UV" || { echo "=== FAILED: uv ===" >&2; cat /tmp/build-logs/uv.log >&2; failed=1; }; \
+{% if agent_install_docs_toolchain | default(true) | bool %}
+    wait "$PID_PANDOC" || { echo "=== FAILED: pandoc ===" >&2; cat /tmp/build-logs/pandoc.log >&2; failed=1; }; \
+    wait "$PID_TINYTEX" || { echo "=== FAILED: tinytex ===" >&2; cat /tmp/build-logs/tinytex.log >&2; failed=1; }; \
+    wait "$PID_MMDC" || { echo "=== FAILED: mmdc ===" >&2; cat /tmp/build-logs/mmdc.log >&2; failed=1; }; \
+{% endif %}
+    test "$failed" -eq 0; \
+    rm -rf /tmp/build-logs; \
+    /usr/local/bin/gh --version; \
+    /usr/local/bin/uv --version{% if agent_install_ansible_core | default(true) | bool %}; \
+    /usr/local/bin/ansible-playbook --version{% endif %}{% if agent_install_docs_toolchain | default(true) | bool %}; \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr option sys_bin /usr/local/bin; \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr path add; \
+    chmod -R a+rX /opt/TinyTeX /opt/puppeteer; \
+    /usr/local/bin/pandoc --version; \
+    /usr/local/bin/xelatex --version; \
+    mmdc --version; \
+    dot -V{% endif %}
 
 {% for cmd in (agent_extra_build_commands | default([])) %}
 RUN {{ cmd }}

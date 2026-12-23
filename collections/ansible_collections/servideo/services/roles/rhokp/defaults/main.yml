@@ -1,0 +1,40 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "rhokp"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+service_systemd_name: "servideo-rhokp"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Image officielle Red Hat Offline Knowledge Portal 1.0 (usage interne uniquement — EULA)
+rhokp_image: "registry.redhat.io/offline-knowledge-portal/rhokp-rhel9:latest"
+rhokp_force_pull: false
+
+# Chemin relatif au playbook (aucun chemin personnel absolu versionné)
+rhokp_access_key_file: "{{ playbook_dir }}/../../rhokp-accesskey"
+
+# Stockage LVM RAID1 via servideo.pinfra.extra_lv (image ~50 Go, recommandé 75 Go)
+rhokp_lv_vg: "vg.vm"
+rhokp_containers_lv_size: "100g"
+rhokp_manage_containers_lv: true
+
+# Écoute locale exclusive (évite le conflit 8080/8443 avec Haproxy-rproxy, respect EULA)
+rhokp_port: 18080
+rhokp_secret_name: "rhokp-access"
+
+# Délais adaptés à un pod RHOKP/Solr volumineux et au premier pull asynchrone (~50 Go)
+service_systemd_timeout_start_sec: 300
+container_pull_async_timeout: 7200
+container_pull_force: "{{ rhokp_force_pull }}"
+
+# Contrat servideo.pod.service
+container_images_to_pull:
+  - "{{ rhokp_image }}"
+container_images_to_build: []
+runtime_directories: []
+port_mapping: []
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"
