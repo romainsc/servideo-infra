@@ -93,7 +93,7 @@ agent_tinytex_packages:
   - colortbl
   - xcolor
   - booktabs
-  - longtable
+  - tools
   - multirow
   - framed
   - titlesec
@@ -102,7 +102,7 @@ agent_tinytex_packages:
   - setspace
   - needspace
   - bookmark
-  - footnote
+  - mdwtools
   - caption
   - float
   - pdfpages
@@ -116,7 +116,7 @@ agent_tinytex_packages:
   - trimspaces
   - listings
   - selnolig
-  - lmodern
+  - lm
 
 # Serveur Git personnel paramétrable (défaut : servideo-git déployé en E1.04)
 git_personal_host: "hetzner001.servideo.org"
