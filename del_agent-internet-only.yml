@@ -1,0 +1,12 @@
+# Supprime le service pod systemd et le compte système agentweb.
+# Note : les LV RAID1 vg.vm/agentweb_workspaces et vg.vm/agentweb_containers ne sont
+# volontairement pas détruits automatiquement afin d'éviter toute perte de données.
+- hosts: hetzners
+  vars:
+    service_user: "agentweb"
+    service_systemd_name: "servideo-agent-internet-only"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "absent"
+    port_mapping: []
+  roles:
+    - role: servideo.services.agy_harness

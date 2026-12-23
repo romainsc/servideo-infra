@@ -121,7 +121,7 @@
       loop: >-
         {{
           (
-            ['secrets', 'secrets/ssh', 'secrets/env', 'secrets/config', 'secrets/api']
+            ['secrets', 'secrets/ssh', 'secrets/env', 'secrets/config', 'secrets/api', 'secrets/mcp']
             + (['secrets/vpn'] if (agent_vpn_enabled | bool) else [])
             + (
                 agent_mcp_servers
@@ -203,6 +203,7 @@
         mode: '0640'
       become: true
       become_user: "{{ service_user }}"
+      no_log: true
 
     - name: Déployer les fichiers secrets dédiés aux sidecars MCP
       ansible.builtin.copy:

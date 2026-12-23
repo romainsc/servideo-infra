@@ -1,0 +1,183 @@
+- hosts: hetzners
+  vars:
+    service_user: "agentweb"
+    service_systemd_name: "servideo-agent-internet-only"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "present"
+    agent_ssh_private_key_file: "~/.ssh/id_ecdsa_fips_agentweb"
+    agent_vpn_enabled: false
+    agent_extra_images_to_build:
+      - "servideo-mcp-searxng"
+    agent_profile_rules_content: |
+      # Profil d'instance : `internet-only` (`agentweb`)
+
+      - Cette instance dispose d'une sortie Internet directe uniquement (aucun VPN, aucun accès LAN interne ni secret d'infrastructure).
+      - Pour toute recherche ou veille web, privilégier l'outil MCP `searxng` (métamoteur local `127.0.0.1:8000/mcp`).
+      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git/GitHub (`gh`).
+      - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (modèles N1–N3, aucune fuite de données hors périmètre).
+  pre_tasks:
+    - name: Vérifier la présence locale de la clé SSH FIPS de agentweb
+      ansible.builtin.stat:
+        path: "{{ agent_ssh_private_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: _agentweb_ssh_stat
+
+    - name: Valider l'existence de la clé SSH locale de agentweb
+      ansible.builtin.assert:
+        that:
+          - _agentweb_ssh_stat.stat.exists
+        fail_msg: >-
+          Clé SSH FIPS introuvable sur le contrôleur ({{ agent_ssh_private_key_file }}).
+          Générer avec : ssh-keygen -t ecdsa -b 384 -f ~/.ssh/id_ecdsa_fips_agentweb -N ""
+
+    - name: Assurer l'existence préalable du compte système agentweb
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: _agentweb_user
+
+    - name: Préparer le répertoire temporaire Ansible de agentweb
+      ansible.builtin.file:
+        path: "{{ _agentweb_user.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer secrets/api pour les clés internes loopback de SearXNG et mcp-searxng
+      ansible.builtin.file:
+        path: "{{ _agentweb_user.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop:
+        - "secrets"
+        - "secrets/api"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Générer les secrets loopback internes s'ils sont absents et non fournis par Vault
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        python3 -c 'import secrets; print(secrets.token_hex(32))' > "{{ _agentweb_user.home }}/secrets/api/{{ item.filename }}"
+      args:
+        creates: "{{ _agentweb_user.home }}/secrets/api/{{ item.filename }}"
+      loop:
+        - filename: "searxng.secret_key"
+          vault_override: "{{ vault_agentweb_searxng_secret | default('') }}"
+        - filename: "mcp-searxng.api_key"
+          vault_override: "{{ vault_agentweb_mcp_searxng_api_key | default('') }}"
+      loop_control:
+        label: "{{ item.filename }}"
+      when: (item.vault_override | length) == 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Lire le secret SearXNG interne depuis secrets/api
+      ansible.builtin.slurp:
+        src: "{{ _agentweb_user.home }}/secrets/api/searxng.secret_key"
+      register: _agentweb_searxng_secret_raw
+      when: (vault_agentweb_searxng_secret | default('') | length) == 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Lire la clé API mcp-searxng interne depuis secrets/api
+      ansible.builtin.slurp:
+        src: "{{ _agentweb_user.home }}/secrets/api/mcp-searxng.api_key"
+      register: _agentweb_mcp_api_key_raw
+      when: (vault_agentweb_mcp_searxng_api_key | default('') | length) == 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Consolider les secrets et la configuration MCP de agentweb
+      ansible.builtin.set_fact:
+        _agentweb_searxng_secret: >-
+          {{
+            vault_agentweb_searxng_secret
+            if (vault_agentweb_searxng_secret | default('') | length) > 0
+            else (_agentweb_searxng_secret_raw.content | b64decode | trim)
+          }}
+        _agentweb_mcp_searxng_api_key: >-
+          {{
+            vault_agentweb_mcp_searxng_api_key
+            if (vault_agentweb_mcp_searxng_api_key | default('') | length) > 0
+            else (_agentweb_mcp_api_key_raw.content | b64decode | trim)
+          }}
+      no_log: true
+
+    - name: Construire settings.yml SearXNG, mcp-searxng.env et le catalogue MCP
+      ansible.builtin.set_fact:
+        _agentweb_searxng_cfg: >-
+          {{
+            {
+              'use_default_settings': true,
+              'general': {
+                'instance_name': 'servideo-agent-internet-only'
+              },
+              'server': {
+                'secret_key': _agentweb_searxng_secret,
+                'limiter': false,
+                'public_instance': false,
+                'image_proxy': false
+              },
+              'search': {
+                'formats': ['html', 'json']
+              }
+            }
+            | combine(
+                {
+                  'engines': [
+                    {
+                      'name': 'brave-api',
+                      'engine': 'brave',
+                      'api_key': vault_agentweb_brave_api_key | default(''),
+                      'disabled': false,
+                      'weight': 2.0,
+                      'categories': ['general']
+                    }
+                  ]
+                } if (vault_agentweb_brave_api_key | default('') | length) > 0 else {}
+              )
+          }}
+        _agentweb_mcp_searxng_env: >-
+          MCP_API_KEY='{{ _agentweb_mcp_searxng_api_key | replace("'", "'" + '"' + "'" + '"' + "'") }}'
+        _agentweb_env_vars: >-
+          {{
+            {'GH_TOKEN': vault_agentweb_gh_token}
+            if (vault_agentweb_gh_token | default('') | length) > 0
+            else {}
+          }}
+      no_log: true
+
+    - name: Construire la déclaration du serveur MCP searxng
+      ansible.builtin.set_fact:
+        _agentweb_mcp_servers:
+          - name: "searxng"
+            transport: "streamable_http"
+            url: "http://127.0.0.1:8000/mcp"
+            headers:
+              Authorization: "Bearer {{ _agentweb_mcp_searxng_api_key }}"
+            secrets:
+              - dest: "settings.yml"
+                content: "{{ _agentweb_searxng_cfg | to_nice_yaml(indent=2) }}"
+                mode: "0640"
+      no_log: true
+  roles:
+    - role: servideo.services.agy_harness
+      vars:
+        agent_env_vars: "{{ _agentweb_env_vars }}"
+        agent_mcp_servers: "{{ _agentweb_mcp_servers }}"
+        agent_secret_dirs:
+          - "secrets/mcp/mcp-searxng"
+        agy_extra_secret_files:
+          - dest: "secrets/mcp/mcp-searxng/mcp-searxng.env"
+            content: "{{ _agentweb_mcp_searxng_env }}\n"
+            mode: "0640"

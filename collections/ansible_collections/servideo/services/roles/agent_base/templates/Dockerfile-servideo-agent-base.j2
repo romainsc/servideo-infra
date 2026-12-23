@@ -92,6 +92,7 @@ RUN { \
       '  User git' \
       '  IdentityFile ~/.ssh/{{ agent_ssh_key_filename }}' \
       '  IdentitiesOnly yes' \
+      '  StrictHostKeyChecking accept-new' \
       '' \
       'Host servideo-git {{ git_personal_host }}' \
       '  HostName {{ git_personal_host }}' \
@@ -99,8 +100,11 @@ RUN { \
       '  User {{ git_personal_user }}' \
       '  IdentityFile ~/.ssh/{{ agent_ssh_key_filename }}' \
       '  IdentitiesOnly yes' \
+      '  StrictHostKeyChecking accept-new' \
       > /etc/ssh/ssh_config.d/20-servideo-git.conf && \
     chmod 0644 /etc/ssh/ssh_config.d/20-servideo-git.conf && \
+    git config --system init.defaultBranch main && \
+    git config --system pull.ff only && \
     ssh -G localhost >/dev/null
 
 # 6. Entrypoint générique multi-harnais avec hooks /etc/servideo/entrypoint.d/*.sh

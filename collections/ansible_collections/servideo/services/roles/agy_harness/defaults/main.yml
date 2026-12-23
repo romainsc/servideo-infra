@@ -1,0 +1,34 @@
+---
+# URL officielle d'installation du CLI Antigravity (agy)
+agy_install_url: "https://antigravity.google/cli/install.sh"
+
+# Extensions optionnelles par instance (fusionnées avec les valeurs agent_base)
+agy_extra_persistent_dirs: []
+agy_extra_secret_files: []
+
+# Paramètres par défaut de ~/.gemini/antigravity-cli/settings.json
+# Conformes au schéma officiel https://antigravity.google/schemas/v1/settings.json
+agy_settings_schema: "https://antigravity.google/schemas/v1/settings.json"
+agy_settings_agent_mode: "accept-edits"
+agy_settings_tool_permission: "always-proceed"
+agy_settings_allow_non_workspace_access: false
+agy_settings_artifact_review_policy: "asks-for-review"
+agy_settings_usage_indicators:
+  - "context"
+  - "quota"
+agy_settings_trusted_workspaces:
+  - "/home/{{ agent_container_user | default('agent') }}/workspaces"
+agy_settings_permissions_allow: []
+agy_settings_permissions_deny:
+  - "command(sudo)"
+  - "command(su)"
+  - "command(pkexec)"
+  - "write_file(/home/{{ agent_container_user | default('agent') }}/.secrets)"
+  - "write_file(/home/{{ agent_container_user | default('agent') }}/.rules)"
+  - "write_file(/home/{{ agent_container_user | default('agent') }}/.gemini/config/plugins/servideo-global)"
+agy_settings_permissions_ask:
+  - "command(git push)"
+  - "command(gh pr create)"
+  - "command(gh repo create)"
+  - "command(gh release create)"
+agy_settings_extra: {}
