@@ -14,8 +14,10 @@
 - name: "Attendre la fin de synchronisation de {{ raid1_vg }}/{{ raid1_lv }}"
   ansible.builtin.command:
     argv: [lvs, --noheadings, -o, copy_percent, "{{ raid1_vg }}/{{ raid1_lv }}"]
+  environment:
+    LC_ALL: C
   register: raid1_sync
-  until: (raid1_sync.stdout | trim | float(0)) >= 100
+  until: (raid1_sync.stdout | trim | replace(',', '.') | float(0)) >= 100
   retries: "{{ raid1_sync_retries }}"
   delay: "{{ raid1_sync_delay }}"
   changed_when: false
