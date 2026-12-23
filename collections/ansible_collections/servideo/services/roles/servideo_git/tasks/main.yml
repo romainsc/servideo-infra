@@ -1,0 +1,44 @@
+---
+- name: Préparer les répertoires persistants de servideo-git avant création du pod
+  when:
+    - service_state == "present"
+    - (servideo_git_persistent_dirs | default([]) | length) > 0
+  block:
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: servideo_git_user_data
+
+    - name: Créer les répertoires persistants sans copie de contenu
+      ansible.builtin.file:
+        path: "{{ servideo_git_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0770'
+      loop: "{{ servideo_git_persistent_dirs }}"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Poser le contexte SELinux container_file_t sur les répertoires persistants
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ servideo_git_user_data.home }}/{{ item }}(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ servideo_git_user_data.home }}/{{ item }}(/.*)?"
+      loop: "{{ servideo_git_persistent_dirs }}"
+      become: true
+      changed_when: false
+
+    - name: Appliquer restorecon sur les répertoires persistants
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ servideo_git_user_data.home }}/{{ item }}"
+      loop: "{{ servideo_git_persistent_dirs }}"
+      become: true
+
+- name: Déployer ou supprimer le pod servideo-git via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service

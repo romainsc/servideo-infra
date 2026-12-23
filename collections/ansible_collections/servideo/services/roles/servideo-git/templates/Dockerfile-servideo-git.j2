@@ -1,8 +1,0 @@
-FROM registry.redhat.io/ubi10/ubi-minimal:latest
-
-RUN microdnf install -y --disableplugin=subscription-manager \
-      openssh-server \
-      git-core \
-      shadow-utils \
-    && microdnf clean all \
-    && useradd -m -s /usr/bin/git-shell git
