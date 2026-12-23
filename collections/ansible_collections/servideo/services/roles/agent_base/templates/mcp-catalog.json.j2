@@ -1,0 +1,17 @@
+{
+  "mcpServers": [
+{% for srv in (agent_mcp_servers | default([])) %}
+{% set transport = srv.transport | default('streamable_http') %}
+    {
+      "name": {{ srv.name | to_json }},
+      "transport": {{ transport | to_json }}{% if transport == 'streamable_http' %},
+      "url": {{ srv.url | to_json }}{% if srv.headers is defined %},
+      "headers": {{ srv.headers | to_json }}{% endif %}{% else %},
+      "command": {{ srv.command | to_json }},
+      "args": {{ srv.args | default([]) | to_json }}{% if srv.env is defined %},
+      "env": {{ srv.env | to_json }}{% endif %}{% endif %}
+
+    }{{ '' if loop.last else ',' }}
+{% endfor %}
+  ]
+}

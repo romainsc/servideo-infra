@@ -1,0 +1,15 @@
+{% set _base = {
+  '$schema': agy_settings_schema,
+  'agentMode': agy_settings_agent_mode,
+  'toolPermission': agy_settings_tool_permission,
+  'trustedWorkspaces': agy_settings_trusted_workspaces,
+  'allowNonWorkspaceAccess': agy_settings_allow_non_workspace_access | bool,
+  'artifactReviewPolicy': agy_settings_artifact_review_policy,
+  'usageIndicators': agy_settings_usage_indicators,
+  'permissions': {
+    'allow': agy_settings_permissions_allow,
+    'ask': agy_settings_permissions_ask,
+    'deny': agy_settings_permissions_deny
+  }
+} %}
+{{ _base | combine(agy_settings_extra | default({}), recursive=True) | to_nice_json(indent=2) }}

@@ -1,0 +1,66 @@
+FROM {{ agent_base_image }} AS builder
+
+USER root
+
+RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      ca-certificates gcc git golang make && \
+    mkdir -p /out && \
+    git clone https://git.zx2c4.com/wireguard-go /tmp/wireguard-go && \
+    cd /tmp/wireguard-go && \
+    git checkout "$(git describe --tags --abbrev=0)" && \
+    make && \
+    install -m 0755 /tmp/wireguard-go/wireguard-go /out/wireguard-go && \
+    git clone https://git.zx2c4.com/wireguard-tools /tmp/wireguard-tools && \
+    cd /tmp/wireguard-tools && \
+    git checkout "$(git describe --tags --abbrev=0)" && \
+    make -C src WITH_WGQUICK=yes && \
+    install -m 0755 /tmp/wireguard-tools/src/wg /out/wg && \
+    install -m 0755 /tmp/wireguard-tools/src/wg-quick/linux.bash /out/wg-quick
+
+FROM {{ agent_base_image }}
+
+USER root
+
+RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      ca-certificates findutils iproute iputils nftables procps-ng && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+COPY --from=builder /out/wireguard-go /usr/local/bin/wireguard-go
+COPY --from=builder /out/wg /usr/bin/wg
+COPY --from=builder /out/wg-quick /usr/bin/wg-quick
+
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'WG_IFACE="${WG_INTERFACE:-wg0}"' \
+      'SRC_CONF="/secrets/vpn/${WG_IFACE}.conf"' \
+      'DST_CONF="/etc/wireguard/${WG_IFACE}.conf"' \
+      'if [ ! -s "$SRC_CONF" ]; then' \
+      '  echo "ERREUR: configuration WireGuard absente ou vide ($SRC_CONF)." >&2' \
+      '  exit 1' \
+      'fi' \
+      'mkdir -p /etc/wireguard' \
+      'chmod 0700 /etc/wireguard' \
+      'cp -f "$SRC_CONF" "$DST_CONF"' \
+      'chmod 0600 "$DST_CONF"' \
+      'export WG_I_PREFER_BUGGY_USERSPACE_TO_POLISHED_KMOD=1' \
+      'wg-quick up "$WG_IFACE"' \
+      'cleanup() {' \
+      '  wg-quick down "$WG_IFACE" || true' \
+      '  exit 0' \
+      '}' \
+      'trap cleanup TERM INT' \
+      'while ip link show "$WG_IFACE" >/dev/null 2>&1; do' \
+      '  sleep 30 &' \
+      '  wait $! || true' \
+      'done' \
+      'echo "ERREUR: interface $WG_IFACE disparue." >&2' \
+      'exit 1' \
+      > /usr/local/bin/wg-entrypoint.sh && \
+    chmod 0755 /usr/local/bin/wg-entrypoint.sh && \
+    /usr/bin/wg --version
+
+ENV PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+ENTRYPOINT ["/usr/local/bin/wg-entrypoint.sh"]

@@ -1,0 +1,38 @@
+---
+# Adaptateur de harnais Anti-Gravity (agy) — Couche 2 (E2.06).
+# Prépare les répertoires persistants et la configuration par défaut agy,
+# puis délègue le socle commun et le déploiement Podman à servideo.services.agent_base.
+
+- name: Préparer la configuration spécifique au harnais agy
+  ansible.builtin.set_fact:
+    _agy_persistent_dirs: >-
+      {{
+        (
+          ['workspaces', 'gemini']
+          + (agent_persistent_dirs | default([]))
+          + (agy_extra_persistent_dirs | default([]))
+        ) | unique
+      }}
+    _agy_secret_files: >-
+      {{
+        [
+          {
+            'dest': 'secrets/config/settings.json',
+            'content': lookup('ansible.builtin.template', 'agy-settings.json.j2'),
+            'mode': '0640'
+          }
+        ]
+        + (agent_secret_files | default([]))
+        + (agy_extra_secret_files | default([]))
+      }}
+  when: (service_state | default('present')) == 'present'
+  no_log: true
+
+- name: Déployer ou supprimer le pod via le socle commun servideo.services.agent_base
+  ansible.builtin.import_role:
+    name: servideo.services.agent_base
+  vars:
+    agent_harness_images_to_build:
+      - "servideo-agy"
+    agent_persistent_dirs: "{{ _agy_persistent_dirs | default(['workspaces', 'gemini']) }}"
+    agent_secret_files: "{{ _agy_secret_files | default([]) }}"

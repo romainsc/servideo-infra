@@ -1,0 +1,118 @@
+FROM localhost/servideo-agent-base:latest
+
+USER root
+
+# 1. Installation du CLI Antigravity (agy) — mise à jour via rebuild --no-cache
+RUN set -eu && \
+    curl -fsSL {{ agy_install_url }} | env HOME=/root bash && \
+    if [ -x /root/.local/bin/agy ] && [ ! -x /usr/local/bin/agy ]; then \
+      install -m 0755 /root/.local/bin/agy /usr/local/bin/agy && \
+      rm -rf /root/.local; \
+    fi && \
+    chmod 0755 /usr/local/bin/agy && \
+    /usr/local/bin/agy --version
+
+# 2. Script de projection (stdlib Python uniquement) : plugin servideo-global, settings.json, mcp_config.json
+RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
+    printf '%s\n' \
+      '#!/usr/bin/env python3' \
+      'import json' \
+      'import os' \
+      'import sys' \
+      'from pathlib import Path' \
+      '' \
+      'RULES_MAX_BYTES = 24000' \
+      '' \
+      'def atomic_write(path: Path, data: bytes, mode: int) -> None:' \
+      '    path.parent.mkdir(parents=True, exist_ok=True)' \
+      '    tmp = path.with_suffix(path.suffix + ".tmp")' \
+      '    tmp.write_bytes(data)' \
+      '    os.chmod(tmp, mode)' \
+      '    os.replace(tmp, path)' \
+      '' \
+      'def project_rules(home: Path) -> None:' \
+      '    rules_dir = home / ".rules"' \
+      '    if not rules_dir.is_dir():' \
+      '        return' \
+      '    md_files = sorted(p for p in rules_dir.iterdir() if p.is_file() and p.suffix == ".md")' \
+      '    if not md_files:' \
+      '        return' \
+      '    plugin_dir = home / ".gemini" / "config" / "plugins" / "servideo-global"' \
+      '    plugin_json = json.dumps({"name": "servideo-global"}, indent=2) + "\n"' \
+      '    atomic_write(plugin_dir / "plugin.json", plugin_json.encode("utf-8"), 0o644)' \
+      '    chunks = [p.read_text(encoding="utf-8").strip() for p in md_files]' \
+      '    merged = "\n\n---\n\n".join(c for c in chunks if c) + "\n"' \
+      '    merged_bytes = merged.encode("utf-8")' \
+      '    if len(merged_bytes) > RULES_MAX_BYTES:' \
+      '        print(' \
+      '            f"AVERTISSEMENT: AGENTS.md fait {len(merged_bytes)} octets (> {RULES_MAX_BYTES}).",' \
+      '            file=sys.stderr,' \
+      '        )' \
+      '    atomic_write(plugin_dir / "rules" / "AGENTS.md", merged_bytes, 0o644)' \
+      '' \
+      'def project_settings(home: Path) -> None:' \
+      '    src = home / ".secrets" / "config" / "settings.json"' \
+      '    if not src.is_file() or src.stat().st_size == 0:' \
+      '        return' \
+      '    dst_dir = home / ".gemini" / "antigravity-cli"' \
+      '    dst_dir.mkdir(parents=True, exist_ok=True)' \
+      '    os.chmod(dst_dir, 0o700)' \
+      '    atomic_write(dst_dir / "settings.json", src.read_bytes(), 0o600)' \
+      '' \
+      'def project_mcp(home: Path) -> None:' \
+      '    src = home / ".secrets" / "config" / "mcp-catalog.json"' \
+      '    if not src.is_file() or src.stat().st_size == 0:' \
+      '        return' \
+      '    catalog = json.loads(src.read_text(encoding="utf-8"))' \
+      '    servers_out = {}' \
+      '    for srv in catalog.get("mcpServers", []):' \
+      '        name = srv.get("name")' \
+      '        if not name:' \
+      '            continue' \
+      '        transport = srv.get("transport", "streamable_http")' \
+      '        if transport == "streamable_http":' \
+      '            entry = {"serverUrl": srv["url"]}' \
+      '            if srv.get("headers"):' \
+      '                entry["headers"] = srv["headers"]' \
+      '        elif transport == "stdio":' \
+      '            entry = {"command": srv["command"], "args": srv.get("args", [])}' \
+      '            if srv.get("env"):' \
+      '                entry["env"] = srv["env"]' \
+      '        else:' \
+      '            raise ValueError(f"Transport MCP non supporte pour {name}: {transport}")' \
+      '        servers_out[name] = entry' \
+      '    dst_dir = home / ".gemini" / "config"' \
+      '    dst_dir.mkdir(parents=True, exist_ok=True)' \
+      '    os.chmod(dst_dir, 0o700)' \
+      '    payload = json.dumps({"mcpServers": servers_out}, indent=2) + "\n"' \
+      '    atomic_write(dst_dir / "mcp_config.json", payload.encode("utf-8"), 0o600)' \
+      '' \
+      'def main() -> None:' \
+      '    home = Path(os.environ.get("HOME", "/home/{{ agent_container_user | default("agent") }}"))' \
+      '    project_rules(home)' \
+      '    project_settings(home)' \
+      '    project_mcp(home)' \
+      '' \
+      'if __name__ == "__main__":' \
+      '    main()' \
+      > /usr/local/libexec/servideo/agy-project-config.py && \
+    chmod 0755 /usr/local/libexec/servideo/agy-project-config.py && \
+    /usr/bin/python3 -m py_compile /usr/local/libexec/servideo/agy-project-config.py
+
+# 3. Hook d'entrypoint Couche 2 exécuté par /usr/local/bin/agent-entrypoint.sh
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      '/usr/bin/python3 /usr/local/libexec/servideo/agy-project-config.py' \
+      > /etc/servideo/entrypoint.d/50-agy.sh && \
+    chmod 0755 /etc/servideo/entrypoint.d/50-agy.sh
+
+# 4. Répertoire de configuration persistant ~/.gemini
+RUN mkdir -p /home/{{ agent_container_user | default('agent') }}/.gemini && \
+    chown -R {{ agent_container_uid | default(1001) }}:0 /home/{{ agent_container_user | default('agent') }}/.gemini && \
+    chmod -R g=u /home/{{ agent_container_user | default('agent') }}/.gemini
+
+WORKDIR /home/{{ agent_container_user | default('agent') }}/workspaces
+USER {{ agent_container_uid | default(1001) }}:0
+
+ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
+CMD ["/usr/local/bin/agy", "remote-control", "serve"]

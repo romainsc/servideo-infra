@@ -1,0 +1,48 @@
+FROM {{ agent_base_image }}
+
+USER root
+
+RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      ca-certificates curl git python3 shadow-utils && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+RUN set -eu && \
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh && \
+    chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx && \
+    git clone {{ agent_mcp_searxng_repo }} /app && \
+    cd /app && \
+    git checkout {{ agent_mcp_searxng_ref }} && \
+    rm -rf /app/.git && \
+    UV_NO_MANAGED_PYTHON=true UV_PYTHON=/usr/bin/python3 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 \
+      /usr/local/bin/uv sync --frozen --no-dev && \
+    rm -rf /root/.cache/uv
+
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'if [ -r /secrets/mcp-searxng.env ]; then' \
+      '  set -a' \
+      '  . /secrets/mcp-searxng.env' \
+      '  set +a' \
+      'fi' \
+      'exec /app/.venv/bin/python -m mcp_searxng "$@"' \
+      > /usr/local/bin/mcp-searxng-entrypoint.sh && \
+    chmod 0755 /usr/local/bin/mcp-searxng-entrypoint.sh
+
+RUN useradd -u {{ agent_container_uid | default(1001) }} -g 0 -M -d /app -s /sbin/nologin mcp && \
+    chown -R {{ agent_container_uid | default(1001) }}:0 /app && \
+    chmod -R g=u /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
+    MCP_HOST="127.0.0.1" \
+    MCP_PORT="8000" \
+    SEARXNG_BASE_URL="http://127.0.0.1:8080" \
+    LOG_FORMAT="json"
+
+WORKDIR /app
+USER {{ agent_container_uid | default(1001) }}:0
+
+ENTRYPOINT ["/usr/local/bin/mcp-searxng-entrypoint.sh"]
