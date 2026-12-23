@@ -1,0 +1,28 @@
+---
+- name: Assurer l'existence préalable du compte système {{ service_user }}
+  ansible.builtin.user:
+    name: "{{ service_user }}"
+    comment: "servideo-git system account"
+    system: true
+    state: present
+  become: true
+
+- name: Déployer ou supprimer le pod servideo-git via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service
+  vars:
+    service_systemd_name: "{{ service_name }}"
+    port_mapping:
+      - ext_port: "{{ servideo_git_port }}"
+        protocol: "tcp"
+    pod_directories:
+      - directory: "data"
+        mode: "0770"
+        selinux: ["container_file_t"]
+      - directory: "ssh"
+        mode: "0750"
+        selinux: ["container_file_t"]
+    build_container_images:
+      - image_name: "servideo-git"
+        image_tag: "latest"
+        dockerfile_template: "Dockerfile-servideo-git.j2"

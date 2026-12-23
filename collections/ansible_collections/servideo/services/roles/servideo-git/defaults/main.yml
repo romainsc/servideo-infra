@@ -1,0 +1,5 @@
+---
+service_name: "servideo-git"
+service_user: "git"
+service_state: "present"
+servideo_git_port: 2222
