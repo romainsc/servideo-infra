@@ -1,0 +1,253 @@
+---
+# Rôle socle commun multi-harnais (Couche 1 — E2.05).
+# Prépare le compte rootless, les LV RAID1 via servideo.pinfra.extra_lv,
+# les règles normatives obligatoires, les secrets isolés et le catalogue MCP,
+# puis délègue le build/déploiement à servideo.pod.service.
+
+- name: Valider la configuration WireGuard si le VPN est activé
+  ansible.builtin.assert:
+    that:
+      - (agent_vpn_wg_conf | default('') | trim | length) > 0
+    fail_msg: "agent_vpn_enabled est actif mais agent_vpn_wg_conf est vide."
+  when:
+    - service_state == "present"
+    - agent_vpn_enabled | bool
+
+- name: Préparer l'environnement hôte du socle agent
+  when: service_state == "present"
+  block:
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: agent_user_data
+
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ agent_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer l'arborescence ~/.local/share pour le LV conteneurs
+      ansible.builtin.file:
+        path: "{{ agent_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - ".local"
+        - ".local/share"
+      become: true
+      become_user: "{{ service_user }}"
+      when: agent_manage_containers_lv | bool
+
+    - name: Provisionner le LV RAID1 pour le stockage Podman de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ agent_lv_vg }}"
+        lv_name: "{{ service_user }}_containers"
+        lv_size: "{{ agent_containers_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ agent_user_data.home }}/.local/share/containers"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0700"
+        lv_selinux_type: ""
+      when: agent_manage_containers_lv | bool
+
+    - name: Provisionner le LV RAID1 pour les workspaces de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ agent_lv_vg }}"
+        lv_name: "{{ service_user }}_workspaces"
+        lv_size: "{{ agent_workspaces_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ agent_user_data.home }}/workspaces"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0770"
+        lv_selinux_type: "container_file_t"
+      when: agent_manage_workspaces_lv | bool
+
+    - name: Créer les répertoires persistants sans copie de contenu
+      ansible.builtin.file:
+        path: "{{ agent_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0770'
+      loop: "{{ agent_persistent_dirs | default([]) }}"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Créer le répertoire de règles normatives en lecture seule
+      ansible.builtin.file:
+        path: "{{ agent_user_data.home }}/rules"
+        state: directory
+        mode: '0750'
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer les règles épistémologiques et de contribution obligatoires
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ agent_user_data.home }}/rules/{{ item }}"
+        mode: '0644'
+      loop:
+        - "00-epistemologie.md"
+        - "10-contribution.md"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer les règles spécifiques du profil d'instance
+      ansible.builtin.copy:
+        content: "{{ agent_profile_rules_content }}"
+        dest: "{{ agent_user_data.home }}/rules/20-profil.md"
+        mode: '0644'
+      when: (agent_profile_rules_content | default('') | trim | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Créer les répertoires de secrets dédiés
+      ansible.builtin.file:
+        path: "{{ agent_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop: >-
+        {{
+          (
+            ['secrets', 'secrets/ssh', 'secrets/env', 'secrets/config', 'secrets/api']
+            + (['secrets/vpn'] if (agent_vpn_enabled | bool) else [])
+            + (
+                agent_mcp_servers
+                | default([])
+                | selectattr('secrets', 'defined')
+                | map(attribute='name')
+                | map('regex_replace', '^', 'secrets/mcp/')
+                | list
+              )
+            + (agent_secret_dirs | default([]))
+          ) | unique
+        }}
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer la clé SSH privée FIPS depuis le contrôleur (lookup rstrip=False)
+      ansible.builtin.copy:
+        content: "{{ lookup('file', agent_ssh_private_key_file, rstrip=False) }}"
+        dest: "{{ agent_user_data.home }}/secrets/ssh/{{ agent_ssh_key_filename }}"
+        mode: '0640'
+      when: (agent_ssh_private_key_file | default('') | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Vérifier la présence locale de la clé SSH publique associée
+      ansible.builtin.stat:
+        path: "{{ agent_ssh_public_key_file if (agent_ssh_public_key_file | default('') | length) > 0 else (agent_ssh_private_key_file ~ '.pub') }}"
+      delegate_to: localhost
+      become: false
+      register: agent_ssh_pub_stat
+      when: (agent_ssh_private_key_file | default('') | length) > 0 or (agent_ssh_public_key_file | default('') | length) > 0
+
+    - name: Déployer la clé SSH publique FIPS depuis le contrôleur
+      ansible.builtin.copy:
+        content: "{{ lookup('file', agent_ssh_pub_stat.stat.path, rstrip=False) }}"
+        dest: "{{ agent_user_data.home }}/secrets/ssh/{{ agent_ssh_key_filename }}.pub"
+        mode: '0644'
+      when:
+        - agent_ssh_pub_stat is defined
+        - agent_ssh_pub_stat.stat is defined
+        - agent_ssh_pub_stat.stat.exists
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer known_hosts SSH si fourni
+      ansible.builtin.copy:
+        content: "{{ agent_ssh_known_hosts }}"
+        dest: "{{ agent_user_data.home }}/secrets/ssh/known_hosts"
+        mode: '0644'
+      when: (agent_ssh_known_hosts | default('') | trim | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer la configuration WireGuard split-tunnel
+      ansible.builtin.copy:
+        content: "{{ agent_vpn_wg_conf }}"
+        dest: "{{ agent_user_data.home }}/secrets/vpn/wg0.conf"
+        mode: '0600'
+      when: agent_vpn_enabled | bool
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Déployer les variables d'environnement de l'instance (secrets/env/agent.env)
+      ansible.builtin.template:
+        src: agent.env.j2
+        dest: "{{ agent_user_data.home }}/secrets/env/agent.env"
+        mode: '0640'
+      when: (agent_env_vars | default({}) | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Déployer le catalogue MCP agnostique (secrets/config/mcp-catalog.json)
+      ansible.builtin.template:
+        src: mcp-catalog.json.j2
+        dest: "{{ agent_user_data.home }}/secrets/config/mcp-catalog.json"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer les fichiers secrets dédiés aux sidecars MCP
+      ansible.builtin.copy:
+        content: "{{ item.1.content }}"
+        dest: "{{ agent_user_data.home }}/secrets/mcp/{{ item.0.name }}/{{ item.1.dest }}"
+        mode: "{{ item.1.mode | default('0640') }}"
+      loop: "{{ agent_mcp_servers | default([]) | subelements('secrets', skip_missing=True) }}"
+      loop_control:
+        label: "{{ item.0.name }}/{{ item.1.dest }}"
+      when: (item.1.content | default('') | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Déployer les fichiers secrets additionnels depuis Ansible Vault
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ agent_user_data.home }}/{{ item.dest }}"
+        mode: "{{ item.mode | default('0640') }}"
+      loop: "{{ agent_secret_files | default([]) }}"
+      loop_control:
+        label: "{{ item.dest }}"
+      when: (item.content | default('') | length) > 0
+      become: true
+      become_user: "{{ service_user }}"
+      no_log: true
+
+    - name: Poser le contexte SELinux container_file_t sur les répertoires persistants, règles et secrets
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ agent_user_data.home }}/{{ item }}(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ agent_user_data.home }}/{{ item }}(/.*)?"
+      loop: "{{ ((agent_persistent_dirs | default([])) + ['rules', 'secrets'] + (agent_secret_dirs | default([]))) | unique }}"
+      become: true
+      changed_when: false
+
+    - name: Appliquer restorecon sur les répertoires persistants, règles et secrets
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ agent_user_data.home }}/{{ item }}"
+      loop: "{{ ((agent_persistent_dirs | default([])) + ['rules', 'secrets'] + (agent_secret_dirs | default([]))) | unique }}"
+      become: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service
+  when: agent_deploy_pod | default(true) | bool

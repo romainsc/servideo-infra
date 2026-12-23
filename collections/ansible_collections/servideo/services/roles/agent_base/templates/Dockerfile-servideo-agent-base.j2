@@ -1,0 +1,156 @@
+FROM {{ agent_base_image }}
+
+USER root
+
+# 1. Paquets RPM UBI 10 publics (désactiver subscription-manager sous hôte RHEL 8.10)
+RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      {{ (agent_base_packages + (agent_extra_packages | default([]))) | unique | sort | join(' ') }} && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf && \
+    fc-cache -f
+
+# 2. GitHub CLI (gh)
+RUN set -eu && \
+    GH_VER="{{ agent_gh_version | default('') }}" && \
+    if [ -z "$GH_VER" ]; then \
+      GH_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/cli/cli/releases/latest | sed 's#.*/tag/v##')" ; \
+    fi && \
+    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VER}/gh_${GH_VER}_linux_amd64.tar.gz" -o /tmp/gh.tar.gz && \
+    tar -xzf /tmp/gh.tar.gz -C /tmp && \
+    install -m 0755 "/tmp/gh_${GH_VER}_linux_amd64/bin/gh" /usr/local/bin/gh && \
+    rm -rf /tmp/gh.tar.gz "/tmp/gh_${GH_VER}_linux_amd64" && \
+    /usr/local/bin/gh --version
+
+# 3. uv + ansible-core (avec ansible-lint) partagé pour toutes les instances
+RUN set -eu && \
+    curl -LsSf https://astral.sh/uv/install.sh | env UV_UNMANAGED_INSTALL=/usr/local/bin sh && \
+    chmod 0755 /usr/local/bin/uv /usr/local/bin/uvx && \
+{% if agent_install_ansible_core | default(true) | bool %}
+    mkdir -p /opt/uv/tools && \
+    UV_TOOL_DIR=/opt/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin /usr/local/bin/uv tool install ansible-core --with ansible-lint && \
+    chmod -R a+rX /opt/uv && \
+    /usr/local/bin/ansible-playbook --version && \
+{% endif %}
+    /usr/local/bin/uv --version
+
+{% if agent_install_docs_toolchain | default(true) | bool %}
+# 4. Chaîne documentaire : pandoc + TinyTeX (xelatex) + rendu diagrammes (mmdc + graphviz)
+RUN set -eu && \
+    PANDOC_VER="{{ agent_pandoc_version | default('') }}" && \
+    if [ -z "$PANDOC_VER" ]; then \
+      PANDOC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/jgm/pandoc/releases/latest | sed 's#.*/tag/##')" ; \
+    fi && \
+    curl -fsSL "https://github.com/jgm/pandoc/releases/download/${PANDOC_VER}/pandoc-${PANDOC_VER}-linux-amd64.tar.gz" -o /tmp/pandoc.tar.gz && \
+    tar -xzf /tmp/pandoc.tar.gz -C /tmp && \
+    install -m 0755 "/tmp/pandoc-${PANDOC_VER}/bin/pandoc" /usr/local/bin/pandoc && \
+    rm -rf /tmp/pandoc.tar.gz "/tmp/pandoc-${PANDOC_VER}" && \
+    /usr/local/bin/pandoc --version
+
+RUN set -eu && \
+    TINYTEX_DIR=/opt/TinyTeX wget -qO- "https://yihui.org/tinytex/install-bin-unix.sh" | sh -s - --no-path && \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr option sys_bin /usr/local/bin && \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr path add && \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr install {{ agent_tinytex_packages | join(' ') }} && \
+    chmod -R a+rX /opt/TinyTeX && \
+    /usr/local/bin/xelatex --version
+
+RUN set -eu && \
+    mkdir -p /opt/puppeteer /etc/servideo && \
+    PUPPETEER_CACHE_DIR=/opt/puppeteer npm install -g @mermaid-js/mermaid-cli && \
+    npm cache clean --force && \
+    chmod -R a+rX /opt/puppeteer && \
+    printf '%s\n' '{"args":["--no-sandbox","--disable-setuid-sandbox","--disable-dev-shm-usage"]}' > /etc/servideo/puppeteer-config.json && \
+    chmod 0644 /etc/servideo/puppeteer-config.json && \
+    mmdc --version && \
+    dot -V
+{% endif %}
+
+{% for cmd in (agent_extra_build_commands | default([])) %}
+RUN {{ cmd }}
+{% endfor %}
+
+# 5. Configuration SSH FIPS / post-quantique et hôtes Git (GitHub + Git personnel)
+RUN { \
+      echo 'Host *'; \
+      if [ "$(cat /proc/sys/crypto/fips_enabled 2>/dev/null || echo 0)" = "1" ]; then \
+        echo '  KexAlgorithms ^mlkem1024nistp384-sha384,mlkem768nistp256-sha256'; \
+      else \
+        echo '  KexAlgorithms ^mlkem768x25519-sha256,sntrup761x25519-sha512,mlkem1024nistp384-sha384,mlkem768nistp256-sha256'; \
+      fi; \
+      if ssh -Q key | grep -qx 'ssh-mldsa44-ed25519'; then \
+        echo '  HostKeyAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+        echo '  PubkeyAcceptedAlgorithms ^ssh-mldsa44-ed25519,ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+      else \
+        echo '  HostKeyAlgorithms ^ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+        echo '  PubkeyAcceptedAlgorithms ^ecdsa-sha2-nistp384-cert-v01@openssh.com,ecdsa-sha2-nistp384,ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521-cert-v01@openssh.com,ecdsa-sha2-nistp521'; \
+      fi; \
+    } > /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
+    chmod 0644 /etc/ssh/ssh_config.d/10-servideo-pqc.conf && \
+    printf '%s\n' \
+      'Host github.com' \
+      '  HostName github.com' \
+      '  User git' \
+      '  IdentityFile ~/.ssh/{{ agent_ssh_key_filename }}' \
+      '  IdentitiesOnly yes' \
+      '' \
+      'Host servideo-git {{ git_personal_host }}' \
+      '  HostName {{ git_personal_host }}' \
+      '  Port {{ git_personal_port }}' \
+      '  User {{ git_personal_user }}' \
+      '  IdentityFile ~/.ssh/{{ agent_ssh_key_filename }}' \
+      '  IdentitiesOnly yes' \
+      > /etc/ssh/ssh_config.d/20-servideo-git.conf && \
+    chmod 0644 /etc/ssh/ssh_config.d/20-servideo-git.conf && \
+    ssh -G localhost >/dev/null
+
+# 6. Entrypoint générique multi-harnais avec hooks /etc/servideo/entrypoint.d/*.sh
+RUN mkdir -p /etc/servideo/entrypoint.d && \
+    printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'AGENT_HOME="${HOME:-/home/{{ agent_container_user }}}"' \
+      'if [ -d "$AGENT_HOME/.secrets/ssh" ]; then' \
+      '  mkdir -p "$AGENT_HOME/.ssh"' \
+      '  chmod 0700 "$AGENT_HOME/.ssh"' \
+      '  cp -f "$AGENT_HOME/.secrets/ssh/"* "$AGENT_HOME/.ssh/" 2>/dev/null || true' \
+      '  chmod 0600 "$AGENT_HOME/.ssh/"* 2>/dev/null || true' \
+      '  chmod 0644 "$AGENT_HOME/.ssh/"*.pub "$AGENT_HOME/.ssh/config" "$AGENT_HOME/.ssh/known_hosts" 2>/dev/null || true' \
+      'fi' \
+      'if [ -d "$AGENT_HOME/.secrets/env" ]; then' \
+      '  for env_file in "$AGENT_HOME/.secrets/env/"*.env; do' \
+      '    if [ -s "$env_file" ]; then' \
+      '      set -a' \
+      '      . "$env_file"' \
+      '      set +a' \
+      '    fi' \
+      '  done' \
+      'fi' \
+      'if [ -d /etc/servideo/entrypoint.d ]; then' \
+      '  for hook in /etc/servideo/entrypoint.d/*.sh; do' \
+      '    if [ -r "$hook" ]; then' \
+      '      . "$hook"' \
+      '    fi' \
+      '  done' \
+      'fi' \
+      'exec "$@"' \
+      > /usr/local/bin/agent-entrypoint.sh && \
+    chmod 0755 /usr/local/bin/agent-entrypoint.sh
+
+# 7. Compte non privilégié dans le conteneur (UID {{ agent_container_uid }}, GID 0)
+RUN useradd -u {{ agent_container_uid }} -g 0 -m -d /home/{{ agent_container_user }} -s /bin/bash {{ agent_container_user }} && \
+    mkdir -p /home/{{ agent_container_user }}/workspaces /home/{{ agent_container_user }}/.config/git && \
+    chown -R {{ agent_container_uid }}:0 /home/{{ agent_container_user }} && \
+    chmod -R g=u /home/{{ agent_container_user }}
+
+ENV HOME=/home/{{ agent_container_user }} \
+    USER={{ agent_container_user }} \
+    PUPPETEER_CACHE_DIR=/opt/puppeteer \
+    PUPPETEER_CONFIG_PATH=/etc/servideo/puppeteer-config.json \
+    UV_TOOL_DIR=/opt/uv/tools \
+    PATH=/opt/TinyTeX/bin/x86_64-linux:/home/{{ agent_container_user }}/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+WORKDIR /home/{{ agent_container_user }}/workspaces
+USER {{ agent_container_uid }}:0
+
+ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
+CMD ["/bin/bash"]

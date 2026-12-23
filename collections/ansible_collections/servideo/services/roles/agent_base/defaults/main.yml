@@ -1,0 +1,174 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "agent"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+service_systemd_name: "servideo-agent"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Répertoire de build isolé par utilisateur (évite toute collision dans /tmp)
+build_basedir: "/tmp/"
+builddir: "build-{{ service_user }}"
+container_build_nocache: false
+
+# Image de base UBI 10 (désactiver subscription-manager sur hôte RHEL 8.10)
+agent_base_image: "registry.access.redhat.com/ubi10/ubi:latest"
+agent_dnf_disable_subman: true
+
+# Utilisateur non privilégié à l'intérieur du conteneur (GID 0 pour les montages 0770)
+agent_container_user: "agent"
+agent_container_uid: 1001
+
+# Versions optionnelles (chaîne vide = dernière release officielle GitHub via redirect)
+agent_gh_version: ""
+agent_pandoc_version: ""
+
+# Briques transverses activables
+agent_install_docs_toolchain: true
+agent_install_ansible_core: true
+
+# Les 43 paquets RPM vérifiés disponibles dans les dépôts UBI 10 publics
+agent_base_packages:
+  - alsa-lib
+  - atk
+  - ca-certificates
+  - cups-libs
+  - curl
+  - dejavu-sans-fonts
+  - dejavu-sans-mono-fonts
+  - dejavu-serif-fonts
+  - findutils
+  - fontconfig
+  - git
+  - graphviz
+  - gtk3
+  - gzip
+  - jq
+  - less
+  - libX11
+  - libXcomposite
+  - libXdamage
+  - libXrandr
+  - libdrm
+  - liberation-fonts-common
+  - liberation-mono-fonts
+  - libxkbcommon
+  - libxshmfence
+  - mesa-libgbm
+  - nodejs
+  - nodejs-npm
+  - nss
+  - openssh-clients
+  - perl
+  - poppler-utils
+  - procps-ng
+  - python3
+  - python3-pip
+  - rsync
+  - shadow-utils
+  - tar
+  - unzip
+  - vim-minimal
+  - wget
+  - which
+  - xz
+
+# Extensions par adaptateur (Couche 2) ou par instance (Couche 3)
+agent_extra_packages: []
+agent_extra_build_commands: []
+
+# Paquets LaTeX TinyTeX compatibles openshift/tools/release-doc.sh, pandoc-header.tex et cogliq
+agent_tinytex_packages:
+  - collection-xetex
+  - collection-latexrecommended
+  - newunicodechar
+  - fvextra
+  - fancyvrb
+  - lineno
+  - upquote
+  - catchfile
+  - etoolbox
+  - eso-pic
+  - colortbl
+  - xcolor
+  - booktabs
+  - longtable
+  - multirow
+  - framed
+  - titlesec
+  - fancyhdr
+  - parskip
+  - setspace
+  - needspace
+  - bookmark
+  - footnote
+  - caption
+  - float
+  - pdfpages
+  - babel-french
+  - polyglossia
+  - microtype
+  - soul
+  - ulem
+  - tcolorbox
+  - environ
+  - trimspaces
+  - listings
+  - selnolig
+  - lmodern
+
+# Serveur Git personnel paramétrable (défaut : servideo-git déployé en E1.04)
+git_personal_host: "hetzner001.servideo.org"
+git_personal_port: 2222
+git_personal_user: "git"
+
+# Clé SSH FIPS dédiée par instance (lue sur le contrôleur avec rstrip=False)
+agent_ssh_key_filename: "id_ecdsa_fips"
+agent_ssh_private_key_file: ""
+agent_ssh_public_key_file: ""
+agent_ssh_known_hosts: ""
+
+# Stockage LVM RAID1 via servideo.pinfra.extra_lv
+agent_lv_vg: "vg.vm"
+agent_manage_workspaces_lv: true
+agent_workspaces_lv_size: "30g"
+agent_manage_containers_lv: true
+agent_containers_lv_size: "20g"
+
+# Répertoires persistants, règles globales et secrets
+agent_persistent_dirs:
+  - "workspaces"
+agent_profile_rules_content: ""
+agent_env_vars: {}
+agent_secret_dirs: []
+agent_secret_files: []
+
+# Brique VPN WireGuard userspace optionnelle (split-tunnel)
+agent_vpn_enabled: false
+agent_vpn_wg_conf: ""
+
+# Catalogue MCP générique (0..N sidecars/serveurs, transports streamable_http et stdio)
+agent_mcp_servers: []
+
+# Déploiement du pod (peut être désactivé si un rôle appelant souhaite gérer l'enchaînement)
+agent_deploy_pod: true
+
+# Composition de la liste des images construites (extensible par Couche 2 / Couche 3)
+agent_harness_images_to_build: []
+agent_extra_images_to_build: []
+container_images_to_build: >-
+  {{
+    ['servideo-agent-base']
+    + (['servideo-wireguard'] if (agent_vpn_enabled | bool) else [])
+    + (agent_harness_images_to_build | default([]))
+    + (agent_extra_images_to_build | default([]))
+  }}
+
+# Contrat servideo.pod.service
+runtime_directories: []
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"
+port_mapping: []
