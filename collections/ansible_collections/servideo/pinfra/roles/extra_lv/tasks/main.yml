@@ -4,6 +4,7 @@
     vg: "{{ lv_vg }}"
     lv: "{{ lv_name }}"
     size: "{{ lv_size }}"
+    opts: "{{ lv_opts | default(omit, true) }}"
     state: present
     resizefs: true
   become: true

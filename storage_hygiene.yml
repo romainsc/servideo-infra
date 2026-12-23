@@ -1,0 +1,140 @@
+---
+# E0.03 Lot 1 — Assainissement du socle stockage de hetzner001.
+#
+# Actions (idempotentes, non destructives pour les services actifs) :
+#   1. Installer smartmontools et vérifier la santé SMART des disques physiques.
+#   2. Activer fstrim.timer et exécuter un fstrim initial sur les LV thin (restitution
+#      des blocs libérés au thin-pool pool00).
+#   3. Purger les images Podman orphelines (couches <none>) pour chaque compte rootless,
+#      et les conteneurs/images root obsolètes (aucun pod root en production).
+#   4. Inspecter en LECTURE SEULE /var/lib/libvirt et /var/lib/leapp (aucune suppression).
+#
+# Variables :
+#   storage_prune_users        comptes rootless à purger (défaut : haproxy, nextcloud, agy)
+#   storage_prune_all_images   true => 'podman image prune -a' (images tagguées non utilisées)
+#   storage_prune_root         true => purge des conteneurs/images root (défaut : true)
+#   storage_fstrim_mounts      points de montage thin à trimmer
+
+- name: Assainissement du stockage (E0.03 Lot 1)
+  hosts: hetzners
+  become: true
+  gather_facts: false
+  vars:
+    storage_prune_users: [haproxy, nextcloud, agy]
+    storage_prune_all_images: false
+    storage_prune_root: true
+    storage_fstrim_mounts: [/, /var, /tmp, /var/log, /var/log/audit]
+    storage_smart_devices: [/dev/sda, /dev/sdb]
+
+  tasks:
+    # ---------------------------------------------------------------
+    # 1. SMART
+    # ---------------------------------------------------------------
+    - name: Installer smartmontools
+      ansible.builtin.command: dnf install -y smartmontools
+      args:
+        creates: /usr/sbin/smartctl
+
+    - name: Relever la santé SMART globale
+      ansible.builtin.command:
+        argv: [smartctl, -H, "{{ item }}"]
+      loop: "{{ storage_smart_devices }}"
+      register: storage_smart
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher la santé SMART
+      ansible.builtin.debug:
+        msg: "{{ item.item }} : {{ item.stdout_lines | select('search', 'overall-health') | list }}"
+      loop: "{{ storage_smart.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Échouer si un disque ne rapporte pas PASSED
+      ansible.builtin.assert:
+        that: "'PASSED' in item.stdout"
+        fail_msg: "SMART non sain ou illisible sur {{ item.item }} — ne pas poursuivre vers RAID1"
+      loop: "{{ storage_smart.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # ---------------------------------------------------------------
+    # 2. TRIM
+    # ---------------------------------------------------------------
+    - name: Activer et démarrer fstrim.timer
+      ansible.builtin.systemd:
+        name: fstrim.timer
+        enabled: true
+        state: started
+
+    - name: fstrim initial sur les volumes thin
+      ansible.builtin.command:
+        argv: [fstrim, -v, "{{ item }}"]
+      loop: "{{ storage_fstrim_mounts }}"
+      register: storage_fstrim
+      changed_when: true
+      failed_when: false
+
+    # ---------------------------------------------------------------
+    # 3. Purge Podman
+    # ---------------------------------------------------------------
+    - name: Résoudre les UID des comptes rootless
+      ansible.builtin.command:
+        argv: [id, -u, "{{ item }}"]
+      loop: "{{ storage_prune_users }}"
+      register: storage_uids
+      changed_when: false
+
+    - name: Purger les images Podman orphelines (rootless)
+      ansible.builtin.command:
+        argv: "{{ ['podman', 'image', 'prune', '-f'] + (['-a'] if storage_prune_all_images else []) }}"
+      loop: "{{ storage_uids.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      become_user: "{{ item.item }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ item.stdout }}"
+      register: storage_prune_rootless
+      changed_when: storage_prune_rootless.results | map(attribute='stdout') | select | list | length > 0
+
+    - name: Purger conteneurs arrêtés et images root obsolètes
+      when: storage_prune_root | bool
+      block:
+        - name: Purger les conteneurs root arrêtés
+          ansible.builtin.command:
+            argv: [podman, container, prune, -f]
+          register: storage_prune_root_ctr
+          changed_when: storage_prune_root_ctr.stdout | trim | length > 0
+
+        - name: Purger les images root inutilisées
+          ansible.builtin.command:
+            argv: [podman, image, prune, -a, -f]
+          register: storage_prune_root_img
+          changed_when: storage_prune_root_img.stdout | trim | length > 0
+
+    # ---------------------------------------------------------------
+    # 4. Inspection lecture seule libvirt / leapp
+    # ---------------------------------------------------------------
+    - name: Inspecter libvirt et leapp (lecture seule)
+      ansible.builtin.shell: |
+        echo "== rpm libvirt =="; rpm -q libvirt-daemon qemu-kvm 2>&1 || true
+        echo "== libvirt : top =="; du -xh --max-depth=2 /var/lib/libvirt 2>/dev/null | sort -hr | head -n 15
+        echo "== libvirt/images =="; ls -lh /var/lib/libvirt/images 2>&1 | head -n 20
+        echo "== leapp : top =="; du -xh --max-depth=1 /var/lib/leapp 2>/dev/null | sort -hr | head -n 10
+        echo "== leapp : contenu =="; ls -la /var/lib/leapp 2>&1 | head -n 20
+      register: storage_inspect
+      changed_when: false
+      failed_when: false
+
+    - name: Afficher l'inspection
+      ansible.builtin.debug:
+        var: storage_inspect.stdout_lines
+
+    - name: Etat final des systèmes de fichiers
+      ansible.builtin.command: df -hT /var /home
+      register: storage_df
+      changed_when: false
+
+    - name: Afficher df
+      ansible.builtin.debug:
+        var: storage_df.stdout_lines
