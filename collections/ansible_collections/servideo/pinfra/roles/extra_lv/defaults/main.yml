@@ -1,5 +1,9 @@
 ---
 lv_vg: "vg.vm"
+# Options passées à lvcreate lors de la CRÉATION du LV (sans effet sur un LV existant).
+# Défaut : miroir RAID1 à 2 branches (vg.vm s'étend sur deux disques physiques).
+# Mettre "" pour un VG mono-disque. La conversion des LV existants se fait via lv_raid1_convert.yml.
+lv_opts: "--type raid1 -m 1"
 lv_fstype: "xfs"
 lv_mount_opts: "defaults"
 lv_mode: "0770"

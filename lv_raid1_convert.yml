@@ -1,0 +1,57 @@
+---
+# E0.03 Lot 1 (home, agy_workspaces) et Lot 2 (backup_digi, nextcloud) —
+# Conversion EN LIGNE de LV linéaires de vg.vm en miroir RAID1 (lvconvert).
+#
+# Garde-fous :
+#   - exige -e raid1_confirm=true (opération longue, I/O disque soutenus pendant la resynchro) ;
+#   - exige SMART PASSED sur les deux disques (sauf -e raid1_skip_smart=true) ;
+#   - ne convertit que les LV de segtype 'linear' (idempotent) ;
+#   - un LV à la fois, avec attente de la fin de synchro (Cpy%Sync = 100).
+#
+# Lot 1 (défaut)  : ansible-playbook ... -e raid1_confirm=true lv_raid1_convert.yml
+# Lot 2 (à part)  : ... -e '{"raid1_lvs": ["backup_digi"]}' -e raid1_confirm=true lv_raid1_convert.yml
+#                   (nextcloud : à planifier après E4.02, ex. -e '{"raid1_lvs": ["nextcloud"]}')
+
+- name: Conversion RAID1 des LV vg.vm
+  hosts: hetzners
+  become: true
+  gather_facts: false
+  vars:
+    raid1_vg: vg.vm
+    raid1_lvs: [home, agy_workspaces]
+    raid1_confirm: false
+    raid1_skip_smart: false
+    raid1_smart_devices: [/dev/sda, /dev/sdb]
+    raid1_sync_retries: 720   # x raid1_sync_delay s
+    raid1_sync_delay: 30
+
+  pre_tasks:
+    - name: Exiger la confirmation explicite
+      ansible.builtin.assert:
+        that: raid1_confirm | bool
+        fail_msg: "Relancer avec -e raid1_confirm=true (opération longue, I/O soutenus)."
+
+    - name: Vérifier SMART
+      ansible.builtin.command:
+        argv: [smartctl, -H, "{{ item }}"]
+      loop: "{{ raid1_smart_devices }}"
+      register: raid1_smart
+      changed_when: false
+      failed_when: false
+      when: not raid1_skip_smart | bool
+
+    - name: Exiger SMART PASSED
+      ansible.builtin.assert:
+        that: "'PASSED' in item.stdout"
+        fail_msg: "SMART non sain ou illisible sur {{ item.item }} (lancer storage_hygiene.yml d'abord)."
+      loop: "{{ raid1_smart.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: not raid1_skip_smart | bool
+
+  tasks:
+    - name: Convertir chaque LV linéaire en RAID1
+      ansible.builtin.include_tasks: lv_raid1_convert_one.yml
+      loop: "{{ raid1_lvs }}"
+      loop_control:
+        loop_var: raid1_lv

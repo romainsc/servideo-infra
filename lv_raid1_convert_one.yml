@@ -1,0 +1,30 @@
+---
+# Tâches unitaires incluses par lv_raid1_convert.yml (variable : raid1_lv).
+- name: "Relever le segtype de {{ raid1_vg }}/{{ raid1_lv }}"
+  ansible.builtin.command:
+    argv: [lvs, --noheadings, -o, segtype, "{{ raid1_vg }}/{{ raid1_lv }}"]
+  register: raid1_segtype
+  changed_when: false
+
+- name: "Convertir {{ raid1_vg }}/{{ raid1_lv }} en RAID1"
+  ansible.builtin.command:
+    argv: [lvconvert, --yes, --type, raid1, -m, "1", "{{ raid1_vg }}/{{ raid1_lv }}"]
+  when: raid1_segtype.stdout | trim == 'linear'
+
+- name: "Attendre la fin de synchronisation de {{ raid1_vg }}/{{ raid1_lv }}"
+  ansible.builtin.command:
+    argv: [lvs, --noheadings, -o, copy_percent, "{{ raid1_vg }}/{{ raid1_lv }}"]
+  environment:
+    LC_ALL: C
+  register: raid1_sync
+  until: (raid1_sync.stdout | trim | replace(',', '.') | float(0)) >= 100
+  retries: "{{ raid1_sync_retries }}"
+  delay: "{{ raid1_sync_delay }}"
+  changed_when: false
+
+- name: "Contrôler le segtype final de {{ raid1_vg }}/{{ raid1_lv }}"
+  ansible.builtin.command:
+    argv: [lvs, --noheadings, -o, "lv_name,segtype,copy_percent,devices", "-a", "{{ raid1_vg }}/{{ raid1_lv }}"]
+  register: raid1_final
+  changed_when: false
+  failed_when: "'raid1' not in raid1_final.stdout"
