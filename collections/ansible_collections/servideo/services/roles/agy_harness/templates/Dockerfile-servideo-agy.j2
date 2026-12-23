@@ -4,7 +4,7 @@ USER root
 
 # 1. Installation du CLI Antigravity (agy) — mise à jour via rebuild --no-cache
 RUN set -eu && \
-    curl -fsSL {{ agy_install_url }} | bash && \
+    curl -fsSL {{ agy_install_url }} | env HOME=/root bash && \
     if [ -x /root/.local/bin/agy ] && [ ! -x /usr/local/bin/agy ]; then \
       install -m 0755 /root/.local/bin/agy /usr/local/bin/agy && \
       rm -rf /root/.local; \
