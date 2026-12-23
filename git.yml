@@ -1,6 +1,6 @@
 - hosts: hetzners
   roles:
-    - role: servideo.services.servideo-git
+    - role: servideo.services.servideo_git
       vars:
         ext_ip_address: "95.216.28.178"
         service_state: present

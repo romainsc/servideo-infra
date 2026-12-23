@@ -1,0 +1,47 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "git"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+# contenant pod/service_pod.yaml et ssh/
+service_systemd_name: "servideo-git"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Répertoire de build (slash final obligatoire car servideo.pod.service/tasks/build.yml
+# concatène {{ build_basedir }}{{ builddir }}/{{ item }})
+build_basedir: "/tmp/"
+builddir: "build-{{ service_user }}"
+
+# Image construite localement via templates/Dockerfile-servideo-git.j2
+container_images_to_build:
+  - "servideo-git"
+
+servideo_git_base_image: "registry.access.redhat.com/ubi10/ubi-minimal:latest"
+servideo_git_port: 2222
+
+# Répertoires persistants créés vides sur l'hôte (0770 + container_file_t)
+# sans copie depuis servideo-infra-config (évite d'écraser les dépôts bare et clés hôte)
+servideo_git_persistent_dirs:
+  - "data"
+
+# Répertoires copiés depuis {{ servideo_config_dir }}{{ service_systemd_name }}/
+runtime_directories:
+  - selinux_labels:
+      - "container_file_t"
+    directories:
+      - mode: '0750'
+        name: "ssh"
+
+# Authentification registre (variables issues du vault Ansible)
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"
+
+# Exposition TCP via firewalld + systemd-socket-proxyd (ext_ip_address:2222 -> 127.0.0.1:2222)
+port_mapping:
+  - exposed_port: "22"
+    host_port: "{{ servideo_git_port }}"
+    ext_port: "{{ servideo_git_port }}"
+    protocol: "tcp"
