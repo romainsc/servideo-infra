@@ -45,3 +45,11 @@ port_mapping:
     host_port: "{{ servideo_git_port }}"
     ext_port: "{{ servideo_git_port }}"
     protocol: "tcp"
+
+# Nom du conteneur sshd dans le pod Podman (<pod>-<container>)
+servideo_git_container_name: "{{ service_systemd_name }}-git-server"
+
+# Liste déclarative des dépôts bare à initialiser (avec ou sans suffixe .git).
+# Vide par défaut dans le dépôt versionné : définir la liste réelle dans ../vault.yaml
+# ou via -e pour ne pas commiter de noms personnels dans Git.
+servideo_git_repos: []

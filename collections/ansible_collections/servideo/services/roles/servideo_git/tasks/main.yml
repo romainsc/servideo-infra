@@ -1,8 +1,7 @@
 ---
-- name: Préparer les répertoires persistants de servideo-git avant création du pod
+- name: Préparer le compte système et remote_tmp de servideo-git
   when:
     - service_state == "present"
-    - (servideo_git_persistent_dirs | default([]) | length) > 0
   block:
     - name: Assurer l'existence préalable du compte système {{ service_user }}
       ansible.builtin.user:
@@ -22,6 +21,11 @@
         mode: '0700'
       become: true
 
+- name: Préparer les répertoires persistants de servideo-git avant création du pod
+  when:
+    - service_state == "present"
+    - (servideo_git_persistent_dirs | default([]) | length) > 0
+  block:
     - name: Créer les répertoires persistants sans copie de contenu
       ansible.builtin.file:
         path: "{{ servideo_git_user_data.home }}/{{ item }}"
@@ -51,3 +55,50 @@
 - name: Déployer ou supprimer le pod servideo-git via servideo.pod.service
   ansible.builtin.import_role:
     name: servideo.pod.service
+
+- name: Initialiser de façon déclarative les dépôts Git bare configurés
+  when:
+    - service_state == "present"
+    - (servideo_git_repos | default([]) | length) > 0
+  block:
+    - name: Attendre que le conteneur {{ servideo_git_container_name }} soit prêt (/data/repos inscriptible par git)
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - -u
+          - git
+          - "{{ servideo_git_container_name }}"
+          - test
+          - -w
+          - /data/repos
+      become: true
+      become_user: "{{ service_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ servideo_git_user_data.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ servideo_git_user_data.uid }}/bus"
+      register: servideo_git_ready
+      until: servideo_git_ready.rc == 0
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Initialiser les dépôts bare manquants dans {{ servideo_git_container_name }}
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - -u
+          - git
+          - "{{ servideo_git_container_name }}"
+          - git
+          - init
+          - --bare
+          - "/data/repos/{{ item | regex_replace('\\.git$', '') }}.git"
+        creates: "{{ servideo_git_user_data.home }}/data/repos/{{ item | regex_replace('\\.git$', '') }}.git/HEAD"
+      loop: "{{ servideo_git_repos | unique }}"
+      become: true
+      become_user: "{{ service_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ servideo_git_user_data.uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ servideo_git_user_data.uid }}/bus"
