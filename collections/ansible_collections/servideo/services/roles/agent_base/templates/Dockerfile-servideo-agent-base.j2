@@ -47,7 +47,12 @@ RUN set -eu && \
     /usr/local/bin/pandoc --version
 
 RUN set -eu && \
-    TINYTEX_DIR=/opt/TinyTeX wget -qO- "https://yihui.org/tinytex/install-bin-unix.sh" | sh -s - --no-path && \
+    curl -fsSL "https://github.com/rstudio/tinytex-releases/releases/download/daily/TinyTeX-1-linux-x86_64.tar.xz" -o /tmp/tinytex.tar.xz && \
+    tar -xJf /tmp/tinytex.tar.xz -C /opt && \
+    rm -f /tmp/tinytex.tar.xz && \
+    rm -rf /opt/TinyTeX && \
+    mv /opt/.TinyTeX /opt/TinyTeX && \
+    /opt/TinyTeX/bin/x86_64-linux/tlmgr postaction install script xetex && \
     /opt/TinyTeX/bin/x86_64-linux/tlmgr option sys_bin /usr/local/bin && \
     /opt/TinyTeX/bin/x86_64-linux/tlmgr path add && \
     /opt/TinyTeX/bin/x86_64-linux/tlmgr install {{ agent_tinytex_packages | join(' ') }} && \
