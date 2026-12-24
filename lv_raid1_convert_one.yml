@@ -9,7 +9,7 @@
 - name: "Convertir {{ raid1_vg }}/{{ raid1_lv }} en RAID1"
   ansible.builtin.command:
     argv: [lvconvert, --yes, --type, raid1, -m, "1", "{{ raid1_vg }}/{{ raid1_lv }}"]
-  when: raid1_segtype.stdout | trim == 'linear'
+  when: (raid1_segtype.stdout_lines | map('trim') | unique | list) == ['linear']
 
 - name: "Attendre la fin de synchronisation de {{ raid1_vg }}/{{ raid1_lv }}"
   ansible.builtin.command:
