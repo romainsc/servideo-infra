@@ -33,6 +33,21 @@
         fail_msg: "Le fichier de clé d'accès RHOKP est vide : {{ rhokp_access_key_file }}"
       no_log: true
 
+    - name: Assurer l'interface dummy locale servideo-int0 (10.254.0.1/32) pour l'accès inter-pods
+      ansible.builtin.shell: |
+        set -eu
+        if ! nmcli -t -f NAME connection show | grep -qx 'servideo-int0'; then
+          nmcli connection add type dummy ifname servideo-int0 con-name servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          echo "CHANGED"
+        elif ! ip -4 addr show dev servideo-int0 2>/dev/null | grep -q '10.254.0.1/32'; then
+          nmcli connection modify servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          nmcli connection up servideo-int0
+          echo "CHANGED"
+        fi
+      become: true
+      register: _rhokp_dummy_iface
+      changed_when: "'CHANGED' in _rhokp_dummy_iface.stdout"
+
     - name: Assurer l'existence préalable du compte système {{ service_user }}
       ansible.builtin.user:
         name: "{{ service_user }}"
