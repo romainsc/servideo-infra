@@ -2,20 +2,34 @@ FROM {{ agent_base_image }} AS builder
 
 USER root
 
-RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
-      ca-certificates gcc git golang make && \
-    mkdir -p /out && \
-    git clone https://git.zx2c4.com/wireguard-go /tmp/wireguard-go && \
-    cd /tmp/wireguard-go && \
-    git checkout "$(git describe --tags --abbrev=0)" && \
-    make && \
-    install -m 0755 /tmp/wireguard-go/wireguard-go /out/wireguard-go && \
-    git clone https://git.zx2c4.com/wireguard-tools /tmp/wireguard-tools && \
-    cd /tmp/wireguard-tools && \
-    git checkout "$(git describe --tags --abbrev=0)" && \
-    make -C src WITH_WGQUICK=yes && \
-    install -m 0755 /tmp/wireguard-tools/src/wg /out/wg && \
-    install -m 0755 /tmp/wireguard-tools/src/wg-quick/linux.bash /out/wg-quick
+RUN set -eu; \
+    dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      ca-certificates gcc git golang make; \
+    mkdir -p /out /tmp/wg-logs; \
+    failed=0; \
+    ( \
+      set -eu; \
+      git clone https://git.zx2c4.com/wireguard-go /tmp/wireguard-go; \
+      cd /tmp/wireguard-go; \
+      git checkout "$(git describe --tags --abbrev=0)"; \
+      make; \
+      install -m 0755 /tmp/wireguard-go/wireguard-go /out/wireguard-go \
+    ) > /tmp/wg-logs/wireguard-go.log 2>&1 & \
+    PID_GO=$!; \
+    ( \
+      set -eu; \
+      git clone https://git.zx2c4.com/wireguard-tools /tmp/wireguard-tools; \
+      cd /tmp/wireguard-tools; \
+      git checkout "$(git describe --tags --abbrev=0)"; \
+      make -C src WITH_WGQUICK=yes; \
+      install -m 0755 /tmp/wireguard-tools/src/wg /out/wg; \
+      install -m 0755 /tmp/wireguard-tools/src/wg-quick/linux.bash /out/wg-quick \
+    ) > /tmp/wg-logs/wireguard-tools.log 2>&1 & \
+    PID_TOOLS=$!; \
+    wait "$PID_GO" || { echo "=== FAILED: wireguard-go ===" >&2; cat /tmp/wg-logs/wireguard-go.log >&2; failed=1; }; \
+    wait "$PID_TOOLS" || { echo "=== FAILED: wireguard-tools ===" >&2; cat /tmp/wg-logs/wireguard-tools.log >&2; failed=1; }; \
+    test "$failed" -eq 0; \
+    rm -rf /tmp/wg-logs
 
 FROM {{ agent_base_image }}
 

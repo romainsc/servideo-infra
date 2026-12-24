@@ -1,0 +1,12 @@
+# Supprime le service pod systemd et le compte système rhokp.
+# Note : le LV RAID1 vg.vm/rhokp_containers (100 Go) n'est volontairement pas
+# détruit automatiquement afin d'éviter la perte ou le re-téléchargement de l'image.
+- hosts: hetzners
+  vars:
+    service_user: "rhokp"
+    service_systemd_name: "servideo-rhokp"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "absent"
+    port_mapping: []
+  roles:
+    - role: servideo.services.rhokp
