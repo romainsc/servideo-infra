@@ -1,0 +1,137 @@
+- hosts: hetzners
+  vars:
+    service_user: "agentperso"
+    service_systemd_name: "servideo-agent-personnelle"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "present"
+    agent_ssh_private_key_file: "~/.ssh/id_ecdsa_fips_agentperso"
+    agent_vpn_enabled: true
+    agent_extra_build_commands:
+      - >-
+        set -eu &&
+        RCLONE_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/rclone/rclone/releases/latest | sed 's#.*/tag/##')" &&
+        curl -fsSL "https://github.com/rclone/rclone/releases/download/${RCLONE_VER}/rclone-${RCLONE_VER}-linux-amd64.zip" -o /tmp/rclone.zip &&
+        mkdir -p /tmp/rclone_extract &&
+        unzip -q /tmp/rclone.zip -d /tmp/rclone_extract &&
+        install -m 0755 "/tmp/rclone_extract/rclone-${RCLONE_VER}-linux-amd64/rclone" /usr/local/bin/rclone &&
+        rm -rf /tmp/rclone.zip /tmp/rclone_extract &&
+        /usr/local/bin/rclone version
+    agent_profile_rules_content: |
+      # Profil d'instance : `personnelle` (`agentperso`)
+
+      - Cette instance est dédiée à la gestion des espaces de travail personnels et familiaux hébergés sur `servideo-git`.
+      - Pour interagir avec Nextcloud (fichiers, notes, calendrier, contacts, tâches), privilégier le serveur MCP `nextcloud` (`127.0.0.1:8000/mcp`) et `rclone` en ligne de commande si nécessaire.
+      - L'accès au réseau privé s'effectue via VPN WireGuard split-tunnel.
+      - Confidentialité stricte : ne jamais publier, pousser ni transmettre de données personnelles ou familiales dans des dépôts publics ou vers des endpoints LLM non ZDR.
+      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git (`servideo-git` / `gh`).
+  pre_tasks:
+    - name: Vérifier la présence locale de la clé SSH FIPS de agentperso
+      ansible.builtin.stat:
+        path: "{{ agent_ssh_private_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: _agentperso_ssh_stat
+
+    - name: Valider l'existence de la clé SSH locale de agentperso
+      ansible.builtin.assert:
+        that:
+          - _agentperso_ssh_stat.stat.exists
+        fail_msg: >-
+          Clé SSH FIPS introuvable sur le contrôleur ({{ agent_ssh_private_key_file }}).
+          Générer avec : ssh-keygen -t ecdsa -b 384 -C "agentperso-fips" -f ~/.ssh/id_ecdsa_fips_agentperso -N ""
+
+    - name: Valider la présence des secrets WireGuard et Nextcloud de agentperso dans Vault
+      ansible.builtin.assert:
+        that:
+          - vault_agentperso_wg_conf is defined
+          - (vault_agentperso_wg_conf | trim | length) > 0
+          - vault_agentperso_nextcloud_username is defined
+          - (vault_agentperso_nextcloud_username | trim | length) > 0
+          - vault_agentperso_nextcloud_password is defined
+          - (vault_agentperso_nextcloud_password | trim | length) > 0
+        fail_msg: >-
+          Définir vault_agentperso_wg_conf (split-tunnel sans 0.0.0.0/0 ni DNS =),
+          vault_agentperso_nextcloud_username et vault_agentperso_nextcloud_password
+          (et optionnellement vault_agentperso_nextcloud_host et vault_agentperso_gh_token)
+          dans ../vault_chiffre.yaml.
+      no_log: true
+
+    - name: Assurer l'existence préalable du compte système agentperso
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: _agentperso_user
+
+    - name: Préparer le répertoire temporaire Ansible de agentperso
+      ansible.builtin.file:
+        path: "{{ _agentperso_user.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer secrets/api pour le manifest Kubernetes Secret Nextcloud MCP
+      ansible.builtin.file:
+        path: "{{ _agentperso_user.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop:
+        - "secrets"
+        - "secrets/api"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer le manifest Kubernetes Secret pour nextcloud-mcp-server
+      ansible.builtin.copy:
+        content: >-
+          {{
+            {
+              'apiVersion': 'v1',
+              'kind': 'Secret',
+              'metadata': { 'name': 'nextcloud-mcp-credentials' },
+              'type': 'Opaque',
+              'data': {
+                'NEXTCLOUD_HOST': (vault_agentperso_nextcloud_host | default('https://nextcloud.servideo.org')) | b64encode,
+                'NEXTCLOUD_USERNAME': vault_agentperso_nextcloud_username | b64encode,
+                'NEXTCLOUD_PASSWORD': vault_agentperso_nextcloud_password | b64encode
+              }
+            } | to_nice_yaml(indent=2)
+          }}
+        dest: "{{ _agentperso_user.home }}/secrets/api/nextcloud-mcp-secret.yaml"
+        mode: '0600'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _agentperso_nc_secret
+      no_log: true
+
+    - name: Consolider les variables d'environnement et secrets Kubernetes de agentperso
+      ansible.builtin.set_fact:
+        _agentperso_env_vars: >-
+          {{
+            {'GH_TOKEN': vault_agentperso_gh_token}
+            if (vault_agentperso_gh_token | default('') | length) > 0
+            else {}
+          }}
+        _agentperso_kube_secrets:
+          - name: "nextcloud-mcp-credentials"
+            path: "{{ _agentperso_user.home }}/secrets/api/nextcloud-mcp-secret.yaml"
+            changed: "{{ _agentperso_nc_secret.changed | bool }}"
+      no_log: true
+  roles:
+    - role: servideo.services.agy_harness
+      vars:
+        agent_vpn_wg_conf: "{{ vault_agentperso_wg_conf }}"
+        agent_env_vars: "{{ _agentperso_env_vars }}"
+        agy_extra_persistent_dirs:
+          - "nextcloud-mcp-data"
+        container_images_to_pull:
+          - "ghcr.io/cbcoutinho/nextcloud-mcp-server:latest"
+        kube_secret_manifests: "{{ _agentperso_kube_secrets }}"
+        agent_mcp_servers:
+          - name: "nextcloud"
+            transport: "streamable_http"
+            url: "http://127.0.0.1:8000/mcp"

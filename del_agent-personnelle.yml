@@ -1,0 +1,12 @@
+# Supprime le service pod systemd et le compte système agentperso.
+# Note : les LV RAID1 vg.vm/agentperso_workspaces et vg.vm/agentperso_containers ne sont
+# volontairement pas détruits automatiquement afin d'éviter toute perte de données.
+- hosts: hetzners
+  vars:
+    service_user: "agentperso"
+    service_systemd_name: "servideo-agent-personnelle"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "absent"
+    port_mapping: []
+  roles:
+    - role: servideo.services.agy_harness

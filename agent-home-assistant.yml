@@ -1,0 +1,75 @@
+- hosts: hetzners
+  vars:
+    service_user: "agentha"
+    service_systemd_name: "servideo-agent-home-assistant"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "present"
+    agent_ssh_private_key_file: "~/.ssh/id_ecdsa_fips_agentha"
+    agent_vpn_enabled: true
+    agent_extra_packages:
+      - bind-utils
+      - iproute
+      - iputils
+      - mtr
+      - nmap
+      - nmap-ncat
+      - tcpdump
+    agent_profile_rules_content: |
+      # Profil d'instance : `home-assistant` (`agentha`)
+
+      - Cette instance est dédiée au pilotage et au diagnostic domotique/réseau via VPN WireGuard split-tunnel.
+      - Utiliser les variables d'environnement `HA_URL` et `HA_TOKEN` (chargées depuis `secrets/env/agent.env`) pour interagir avec l'API Home Assistant, sans jamais afficher ni commiter le token.
+      - Outils diagnostic réseau disponibles : `ping`, `ip`, `dig`, `mtr`, `nmap`, `ncat`, `tcpdump`.
+      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git/GitHub (`gh`).
+      - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (modèles N1–N3, aucune fuite de données hors périmètre).
+  pre_tasks:
+    - name: Vérifier la présence locale de la clé SSH FIPS de agentha
+      ansible.builtin.stat:
+        path: "{{ agent_ssh_private_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: _agentha_ssh_stat
+
+    - name: Valider l'existence de la clé SSH locale de agentha
+      ansible.builtin.assert:
+        that:
+          - _agentha_ssh_stat.stat.exists
+        fail_msg: >-
+          Clé SSH FIPS introuvable sur le contrôleur ({{ agent_ssh_private_key_file }}).
+          Générer avec : ssh-keygen -t ecdsa -b 384 -C "agentha-fips" -f ~/.ssh/id_ecdsa_fips_agentha -N ""
+
+    - name: Résoudre la configuration WireGuard split-tunnel de agentha
+      ansible.builtin.set_fact:
+        _agentha_wg_conf: >-
+          {{
+            vault_agentha_wg_conf
+            if (vault_agentha_wg_conf | default('') | trim | length) > 0
+            else (vault_agy_ha_wg_conf | default(''))
+          }}
+      no_log: true
+
+    - name: Valider la présence de la configuration WireGuard de agentha dans Vault
+      ansible.builtin.assert:
+        that:
+          - (_agentha_wg_conf | trim | length) > 0
+        fail_msg: >-
+          Définir vault_agentha_wg_conf (ou vault_agy_ha_wg_conf) dans ../vault_chiffre.yaml
+          en split-tunnel strict (AllowedIPs ciblés, sans 0.0.0.0/0 ni directive DNS =).
+      no_log: true
+
+    - name: Construire les variables d'environnement de agentha
+      ansible.builtin.set_fact:
+        _agentha_env_vars: >-
+          {{
+            {}
+            | combine({'HA_URL': vault_agentha_ha_url} if (vault_agentha_ha_url | default('') | length) > 0 else {})
+            | combine({'HA_TOKEN': vault_agentha_ha_token} if (vault_agentha_ha_token | default('') | length) > 0 else {})
+            | combine({'GH_TOKEN': vault_agentha_gh_token} if (vault_agentha_gh_token | default('') | length) > 0 else {})
+          }}
+      no_log: true
+  roles:
+    - role: servideo.services.agy_harness
+      vars:
+        agent_vpn_wg_conf: "{{ _agentha_wg_conf }}"
+        agent_env_vars: "{{ _agentha_env_vars }}"
+        agent_mcp_servers: []
