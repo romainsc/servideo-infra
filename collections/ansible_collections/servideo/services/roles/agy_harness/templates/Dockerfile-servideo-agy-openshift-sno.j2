@@ -10,7 +10,7 @@ RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman |
 
 # 2. Téléchargement et installation parallèles des binaires OpenShift / KubeVirt / MinIO
 RUN set -eu; \
-    mkdir -p /tmp/ocp-build-logs /tmp/ocp-build/oc /tmp/ocp-build/install; \
+    mkdir -p /tmp/ocp-build-logs /tmp/ocp-build/oc /tmp/ocp-build/install /tmp/ocp-build/rc; \
     ( \
       curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/openshift-client-linux.tar.gz" -o /tmp/ocp-build/oc.tar.gz && \
       tar -xzf /tmp/ocp-build/oc.tar.gz -C /tmp/ocp-build/oc && \
@@ -36,12 +36,13 @@ RUN set -eu; \
     ) > /tmp/ocp-build-logs/virtctl.log 2>&1 & \
     PID_VIRTCTL=$!; \
     ( \
-      MC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/minio/mc/releases/latest | sed 's#.*/tag/##')" && \
-      curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VER}/mc.linux-amd64.${MC_VER}" -o /tmp/ocp-build/mc && \
-      install -m 0755 /tmp/ocp-build/mc /usr/local/bin/mc \
-    ) > /tmp/ocp-build-logs/mc.log 2>&1 & \
-    PID_MC=$!; \
-    for pair in "oc:${PID_OC}" "openshift-install:${PID_INSTALL}" "coreos-installer:${PID_COREOS}" "virtctl:${PID_VIRTCTL}" "mc:${PID_MC}"; do \
+      RC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/rustfs/cli/releases/latest | sed 's#.*/tag/##')" && \
+      curl -fsSL "https://github.com/rustfs/cli/releases/download/${RC_VER}/rustfs-cli-linux-amd64-gnu-${RC_VER}.tar.gz" -o /tmp/ocp-build/rc.tar.gz && \
+      tar -xzf /tmp/ocp-build/rc.tar.gz -C /tmp/ocp-build/rc && \
+      install -m 0755 /tmp/ocp-build/rc/rc /usr/local/bin/rc \
+    ) > /tmp/ocp-build-logs/rc.log 2>&1 & \
+    PID_RC=$!; \
+    for pair in "oc:${PID_OC}" "openshift-install:${PID_INSTALL}" "coreos-installer:${PID_COREOS}" "virtctl:${PID_VIRTCTL}" "rc:${PID_RC}"; do \
       name="${pair%%:*}"; pid="${pair#*:}"; \
       if ! wait "$pid"; then \
         echo "=== ECHEC ${name} ===" >&2; \
@@ -55,7 +56,7 @@ RUN set -eu; \
     /usr/local/bin/openshift-install version && \
     /usr/local/bin/coreos-installer --version && \
     /usr/local/bin/virtctl version --client && \
-    /usr/local/bin/mc --version
+    /usr/local/bin/rc --version
 
 WORKDIR /home/{{ agent_container_user | default('agent') }}/workspaces
 USER {{ agent_container_uid | default(1001) }}:0
