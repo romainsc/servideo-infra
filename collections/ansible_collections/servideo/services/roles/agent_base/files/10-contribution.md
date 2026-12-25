@@ -49,6 +49,7 @@ Règles applicables à tout contenu public (PR, issues, documentation externe, c
    - Distinguer les rôles `author`, `co-author`, `editor` et `reviewer`. **Ne jamais pré-remplir `reviewer`** : il n'est ajouté qu'après relecture humaine effective.
    - Ne pas apposer de notice de copyright sur un contenu substantiellement généré par IA sans apport créatif humain significatif.
    - Rester concis dans les descriptions de PR et de commits (pas de texte verbeux généré automatiquement).
+   - **Convention de nommage `-ai`** : tout nouveau fichier généré à 100 % par IA (document `<titre>-ai-v<X.Y>[-dev].<ext>`, script `<nom>-ai.sh`, playbook `<nom>-ai.yml`, hors noms imposés par un outil ou contrat comme `AGENTS.md`, `SKILL.md`, `service_pod.yaml`) porte le suffixe `-ai` avant son extension ; les fichiers humains ou co-écrits restent sans suffixe.
 4. **Vérification de provenance** : ne pas incorporer de sortie IA semblant reproduire substantiellement du matériel préexistant sans en avoir vérifié la source et la licence. En cas de doute, ne pas utiliser.
 5. **Sécurité et qualité** : appliquer les mêmes exigences qu'au code écrit manuellement (absence de vulnérabilités OWASP Top 10, fiabilité technique vérifiée, absence de biais).
 

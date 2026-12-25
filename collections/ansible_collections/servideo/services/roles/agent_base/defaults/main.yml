@@ -151,9 +151,11 @@ agent_vpn_wg_conf: ""
 # Catalogue MCP générique (0..N sidecars/serveurs, transports streamable_http et stdio)
 agent_mcp_servers: []
 
-# Référence Git pinnée pour le sidecar libre magnus919/mcp-searxng (Apache 2.0)
-agent_mcp_searxng_repo: "https://github.com/magnus919/mcp-searxng.git"
-agent_mcp_searxng_ref: "6651a93dbac01bd6c9ce6de0a9a09aa1b66aff73"
+# Accès automatique au pod SearXNG mutualisé (servideo-int0, E2.14)
+agent_searxng_enabled: true
+agent_searxng_mcp_url: "http://10.254.0.1:18081/mcp"
+agent_searxng_api_key_file: "{{ playbook_dir }}/../../searxng-mcp-apikey"
+agent_searxng_api_key: "{{ vault_searxng_mcp_api_key | default('') }}"
 
 # Déploiement du pod (peut être désactivé si un rôle appelant souhaite gérer l'enchaînement)
 agent_deploy_pod: true

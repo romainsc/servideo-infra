@@ -1,0 +1,212 @@
+---
+# Rôle servideo-searxng (E2.14) :
+# - Provisionne le pod mutualisé SearXNG + mcp-searxng sur servideo-int0 (10.254.0.1:18081)
+# - Génère automatiquement searxng-mcp-apikey et searxng-secret-key sur le contrôleur (hors Git)
+# - Configure braveapi (avec fallback brave) sans exposer de secrets dans Git
+
+- name: Préparer l'environnement de servideo-searxng
+  when: service_state == "present"
+  block:
+    - name: Générer les secrets locaux SearXNG sur le contrôleur s'ils sont absents et non fournis par Vault
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        python3 -c 'import secrets; print(secrets.token_hex(32))' > "{{ item.path }}"
+      args:
+        creates: "{{ item.path }}"
+      loop:
+        - path: "{{ searxng_secret_key_file }}"
+          vault_override: "{{ vault_searxng_secret | default('') }}"
+        - path: "{{ searxng_mcp_api_key_file }}"
+          vault_override: "{{ vault_searxng_mcp_api_key | default('') }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      when: (item.vault_override | length) == 0
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Consolider les secrets SearXNG et Brave API
+      ansible.builtin.set_fact:
+        _searxng_secret_key: >-
+          {{
+            vault_searxng_secret
+            if (vault_searxng_secret | default('') | length) > 0
+            else (lookup('file', searxng_secret_key_file) | trim)
+          }}
+        _searxng_mcp_api_key: >-
+          {{
+            vault_searxng_mcp_api_key
+            if (vault_searxng_mcp_api_key | default('') | length) > 0
+            else (lookup('file', searxng_mcp_api_key_file) | trim)
+          }}
+        _searxng_brave_api_key: >-
+          {{
+            vault_searxng_brave_api_key
+            if (vault_searxng_brave_api_key | default('') | length) > 0
+            else (vault_agentweb_brave_api_key | default(''))
+          }}
+      no_log: true
+
+    - name: Assurer l'interface dummy locale servideo-int0 (10.254.0.1/32) pour l'accès inter-pods
+      ansible.builtin.shell: |
+        set -eu
+        if ! nmcli -t -f NAME connection show | grep -qx 'servideo-int0'; then
+          nmcli connection add type dummy ifname servideo-int0 con-name servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          echo "CHANGED"
+        elif ! ip -4 addr show dev servideo-int0 2>/dev/null | grep -q '10.254.0.1/32'; then
+          nmcli connection modify servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          nmcli connection up servideo-int0
+          echo "CHANGED"
+        fi
+      become: true
+      register: _searxng_dummy_iface
+      changed_when: "'CHANGED' in _searxng_dummy_iface.stdout"
+
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: searxng_user_data
+
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ searxng_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer l'arborescence ~/.local/share pour le LV conteneurs
+      ansible.builtin.file:
+        path: "{{ searxng_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - ".local"
+        - ".local/share"
+      become: true
+      become_user: "{{ service_user }}"
+      when: searxng_manage_containers_lv | bool
+
+    - name: Provisionner le LV RAID1 pour le stockage Podman de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ searxng_lv_vg }}"
+        lv_name: "{{ service_user }}_containers"
+        lv_size: "{{ searxng_containers_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ searxng_user_data.home }}/.local/share/containers"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0700"
+        lv_selinux_type: ""
+      when: searxng_manage_containers_lv | bool
+
+    - name: Créer les répertoires de secrets SearXNG et mcp-searxng
+      ansible.builtin.file:
+        path: "{{ searxng_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop:
+        - "secrets"
+        - "secrets/searxng"
+        - "secrets/mcp-searxng"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Construire la configuration SearXNG (settings.yml) et mcp-searxng.env
+      ansible.builtin.set_fact:
+        _searxng_cfg: >-
+          {{
+            {
+              'use_default_settings': true,
+              'general': {
+                'instance_name': 'servideo-searxng'
+              },
+              'server': {
+                'secret_key': _searxng_secret_key,
+                'limiter': false,
+                'public_instance': false,
+                'image_proxy': false
+              },
+              'search': {
+                'formats': ['html', 'json']
+              }
+            }
+            | combine(
+                {
+                  'engines': [
+                    {
+                      'name': 'braveapi',
+                      'engine': 'braveapi',
+                      'api_key': _searxng_brave_api_key,
+                      'inactive': false,
+                      'disabled': false,
+                      'weight': 2.0
+                    },
+                    {
+                      'name': 'brave',
+                      'engine': 'brave',
+                      'disabled': false,
+                      'weight': 0.5
+                    }
+                  ]
+                } if (_searxng_brave_api_key | length) > 0 else {}
+              )
+          }}
+        _searxng_mcp_env: >-
+          MCP_API_KEY='{{ _searxng_mcp_api_key | replace("'", "'" + '"' + "'" + '"' + "'") }}'
+      no_log: true
+
+    - name: Déployer settings.yml SearXNG
+      ansible.builtin.copy:
+        content: "{{ _searxng_cfg | to_nice_yaml(indent=2) }}"
+        dest: "{{ searxng_user_data.home }}/secrets/searxng/settings.yml"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _searxng_settings_copy
+      no_log: true
+
+    - name: Déployer mcp-searxng.env
+      ansible.builtin.copy:
+        content: "{{ _searxng_mcp_env }}\n"
+        dest: "{{ searxng_user_data.home }}/secrets/mcp-searxng/mcp-searxng.env"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _searxng_env_copy
+      no_log: true
+
+    - name: Poser le contexte SELinux container_file_t sur secrets
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ searxng_user_data.home }}/secrets(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ searxng_user_data.home }}/secrets(/.*)?"
+      become: true
+      changed_when: false
+
+    - name: Appliquer restorecon sur secrets
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ searxng_user_data.home }}/secrets"
+      become: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service
+  vars:
+    service_restart_requested: >-
+      {{
+        (
+          (_searxng_settings_copy is defined and (_searxng_settings_copy.changed | default(false) | bool))
+          or (_searxng_env_copy is defined and (_searxng_env_copy.changed | default(false) | bool))
+        )
+      }}

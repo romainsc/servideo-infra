@@ -1,0 +1,55 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "searxng"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+service_systemd_name: "servideo-searxng"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Stockage LVM RAID1 via servideo.pinfra.extra_lv (~1 Go d'images + cache build)
+searxng_lv_vg: "vg.vm"
+searxng_containers_lv_size: "5g"
+searxng_manage_containers_lv: true
+
+# Images du pod mutualisé
+searxng_image: "docker.io/searxng/searxng:latest"
+searxng_proxy_image: "docker.io/nginxinc/nginx-unprivileged:alpine"
+searxng_mcp_image: "servideo-mcp-searxng"
+searxng_force_pull: false
+
+# Écoute locale exclusive sur servideo-int0 (10.254.0.1)
+searxng_port: 18081
+
+# Secrets générés automatiquement sur le contrôleur (hors Git)
+searxng_mcp_api_key_file: "{{ playbook_dir }}/../../searxng-mcp-apikey"
+searxng_secret_key_file: "{{ playbook_dir }}/../../searxng-secret-key"
+
+# Build servideo-mcp-searxng (UBI 10)
+agent_base_image: "registry.access.redhat.com/ubi10/ubi:latest"
+agent_dnf_disable_subman: true
+agent_container_uid: 1001
+agent_mcp_searxng_repo: "https://github.com/magnus919/mcp-searxng.git"
+agent_mcp_searxng_ref: "6651a93dbac01bd6c9ce6de0a9a09aa1b66aff73"
+
+# Contrat servideo.pod.service
+build_basedir: "/tmp/"
+builddir: "build-{{ service_user }}"
+container_build_nocache: false
+container_pull_force: "{{ searxng_force_pull }}"
+container_images_to_pull:
+  - "{{ searxng_image }}"
+  - "{{ searxng_proxy_image }}"
+container_images_to_build:
+  - "{{ searxng_mcp_image }}"
+runtime_directories:
+  - selinux_labels:
+      - "container_file_t"
+    directories:
+      - name: "nginx"
+        mode: "0755"
+port_mapping: []
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"
