@@ -144,7 +144,7 @@
           - _agent_searxng_key_stat.stat.exists
         fail_msg: >-
           Clé MCP SearXNG introuvable sur le contrôleur ({{ agent_searxng_api_key_file }}).
-          Déployer d'abord searxng.yml ou définir vault_searxng_mcp_api_key.
+          Déployer d'abord searxng-ai.yml ou définir vault_searxng_mcp_api_key.
       when:
         - agent_searxng_enabled | bool
         - (agent_searxng_api_key | default('') | trim | length) == 0
