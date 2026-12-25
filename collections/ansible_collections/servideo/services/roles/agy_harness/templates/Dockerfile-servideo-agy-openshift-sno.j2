@@ -1,0 +1,60 @@
+FROM localhost/servideo-agy:latest
+
+USER root
+
+# 1. Paquets RPM UBI 10 nécessaires aux opérations OpenShift / SNO
+RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      bash-completion bc bind-utils jq nmstate openssl python3-psycopg2 python3-requests skopeo && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf
+
+# 2. Téléchargement et installation parallèles des binaires OpenShift / KubeVirt / MinIO
+RUN set -eu && \
+    mkdir -p /tmp/ocp-build-logs /tmp/ocp-build/oc /tmp/ocp-build/install && \
+    ( \
+      curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/openshift-client-linux.tar.gz" -o /tmp/ocp-build/oc.tar.gz && \
+      tar -xzf /tmp/ocp-build/oc.tar.gz -C /tmp/ocp-build/oc && \
+      install -m 0755 /tmp/ocp-build/oc/oc /usr/local/bin/oc && \
+      install -m 0755 /tmp/ocp-build/oc/kubectl /usr/local/bin/kubectl \
+    ) > /tmp/ocp-build-logs/oc.log 2>&1 & \
+    PID_OC=$!; \
+    ( \
+      curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/openshift-install-linux.tar.gz" -o /tmp/ocp-build/install.tar.gz && \
+      tar -xzf /tmp/ocp-build/install.tar.gz -C /tmp/ocp-build/install && \
+      install -m 0755 /tmp/ocp-build/install/openshift-install /usr/local/bin/openshift-install \
+    ) > /tmp/ocp-build-logs/openshift-install.log 2>&1 & \
+    PID_INSTALL=$!; \
+    ( \
+      curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/coreos-installer/latest/coreos-installer" -o /tmp/ocp-build/coreos-installer && \
+      install -m 0755 /tmp/ocp-build/coreos-installer /usr/local/bin/coreos-installer \
+    ) > /tmp/ocp-build-logs/coreos-installer.log 2>&1 & \
+    PID_COREOS=$!; \
+    ( \
+      KUBEVIRT_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kubevirt/kubevirt/releases/latest | sed 's#.*/tag/##')" && \
+      curl -fsSL "https://github.com/kubevirt/kubevirt/releases/download/${KUBEVIRT_VER}/virtctl-${KUBEVIRT_VER}-linux-amd64" -o /tmp/ocp-build/virtctl && \
+      install -m 0755 /tmp/ocp-build/virtctl /usr/local/bin/virtctl \
+    ) > /tmp/ocp-build-logs/virtctl.log 2>&1 & \
+    PID_VIRTCTL=$!; \
+    ( \
+      curl -fsSL "https://dl.min.io/client/mc/release/linux-amd64/mc" -o /tmp/ocp-build/mc && \
+      install -m 0755 /tmp/ocp-build/mc /usr/local/bin/mc \
+    ) > /tmp/ocp-build-logs/mc.log 2>&1 & \
+    PID_MC=$!; \
+    for pair in "oc:${PID_OC}" "openshift-install:${PID_INSTALL}" "coreos-installer:${PID_COREOS}" "virtctl:${PID_VIRTCTL}" "mc:${PID_MC}"; do \
+      name="${pair%%:*}"; pid="${pair#*:}"; \
+      if ! wait "$pid"; then \
+        echo "=== ECHEC ${name} ===" >&2; \
+        cat "/tmp/ocp-build-logs/${name}.log" >&2 || true; \
+        exit 1; \
+      fi; \
+    done && \
+    rm -rf /tmp/ocp-build /tmp/ocp-build-logs && \
+    /usr/local/bin/oc version --client && \
+    /usr/local/bin/kubectl version --client && \
+    /usr/local/bin/openshift-install version && \
+    /usr/local/bin/coreos-installer --version && \
+    /usr/local/bin/virtctl version --client && \
+    /usr/local/bin/mc --version
+
+WORKDIR /home/{{ agent_container_user | default('agent') }}/workspaces
+USER {{ agent_container_uid | default(1001) }}:0
