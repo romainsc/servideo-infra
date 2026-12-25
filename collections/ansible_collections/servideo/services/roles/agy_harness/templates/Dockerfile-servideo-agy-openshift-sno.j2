@@ -9,8 +9,8 @@ RUN dnf {{ '--disableplugin=subscription-manager' if (agent_dnf_disable_subman |
     rm -rf /var/cache/dnf
 
 # 2. Téléchargement et installation parallèles des binaires OpenShift / KubeVirt / MinIO
-RUN set -eu && \
-    mkdir -p /tmp/ocp-build-logs /tmp/ocp-build/oc /tmp/ocp-build/install && \
+RUN set -eu; \
+    mkdir -p /tmp/ocp-build-logs /tmp/ocp-build/oc /tmp/ocp-build/install; \
     ( \
       curl -fsSL "https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/openshift-client-linux.tar.gz" -o /tmp/ocp-build/oc.tar.gz && \
       tar -xzf /tmp/ocp-build/oc.tar.gz -C /tmp/ocp-build/oc && \
