@@ -36,7 +36,8 @@ RUN set -eu; \
     ) > /tmp/ocp-build-logs/virtctl.log 2>&1 & \
     PID_VIRTCTL=$!; \
     ( \
-      curl -fsSL "https://dl.min.io/client/mc/release/linux-amd64/mc" -o /tmp/ocp-build/mc && \
+      MC_VER="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/minio/mc/releases/latest | sed 's#.*/tag/##')" && \
+      curl -fsSL "https://github.com/minio/mc/releases/download/${MC_VER}/mc.linux-amd64.${MC_VER}" -o /tmp/ocp-build/mc && \
       install -m 0755 /tmp/ocp-build/mc /usr/local/bin/mc \
     ) > /tmp/ocp-build-logs/mc.log 2>&1 & \
     PID_MC=$!; \
