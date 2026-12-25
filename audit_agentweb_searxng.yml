@@ -32,7 +32,7 @@
           cmd: "podman pod ps && echo '---' && podman ps -a"
         - name: "settings_yml"
           cmd: >-
-            podman exec servideo-agent-internet-only-searxng python3 -c
+            podman exec servideo-agent-internet-only-searxng /usr/local/searxng/.venv/bin/python -c
             "import json, yaml; d=yaml.safe_load(open('/etc/searxng/settings.yml'));
             print(json.dumps({
               'use_default_settings': d.get('use_default_settings'),
@@ -48,7 +48,7 @@
             }, indent=2))"
         - name: "searxng_config_and_braveapi"
           cmd: >-
-            podman exec servideo-agent-internet-only-searxng python3 -c
+            podman exec servideo-agent-internet-only-searxng /usr/local/searxng/.venv/bin/python -c
             "import json, urllib.request, inspect, searx.engines.braveapi as b;
             cfg=json.loads(urllib.request.urlopen('http://127.0.0.1:8080/config', timeout=5).read());
             br=[e for e in cfg.get('engines', []) if 'brave' in e.get('name', '').lower()];
@@ -60,15 +60,15 @@
             }, indent=2))"
         - name: "mcp_and_agent_config"
           cmd: >-
-            python3 -c
+            podman exec servideo-agent-internet-only-agent python3 -c
             "import json, pathlib;
-            p=pathlib.Path('/home/agentweb/gemini/config/mcp_config.json');
+            p=pathlib.Path('/home/agent/.gemini/config/mcp_config.json');
             d=json.loads(p.read_text()) if p.exists() else {};
             print(json.dumps({
               'mcp_config_exists': p.exists(),
               'servers': {k: {'keys': list(v.keys()), 'serverUrl': v.get('serverUrl'), 'headers_keys': list(v.get('headers', {}).keys())} for k, v in d.get('mcpServers', {}).items()}
             }, indent=2));
-            r=pathlib.Path('/home/agentweb/rules/20-profil.md');
+            r=pathlib.Path('/home/agent/.rules/20-profil.md');
             print('--- 20-profil.md ---');
             print(r.read_text() if r.exists() else 'MISSING')"
         - name: "logs"

@@ -136,12 +136,18 @@
                 {
                   'engines': [
                     {
-                      'name': 'brave-api',
-                      'engine': 'brave',
+                      'name': 'braveapi',
+                      'engine': 'braveapi',
                       'api_key': vault_agentweb_brave_api_key | default(''),
+                      'inactive': false,
                       'disabled': false,
-                      'weight': 2.0,
-                      'categories': ['general']
+                      'weight': 2.0
+                    },
+                    {
+                      'name': 'brave',
+                      'engine': 'brave',
+                      'disabled': false,
+                      'weight': 0.5
                     }
                   ]
                 } if (vault_agentweb_brave_api_key | default('') | length) > 0 else {}
