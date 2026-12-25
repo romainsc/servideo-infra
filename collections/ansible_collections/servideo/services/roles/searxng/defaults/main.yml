@@ -43,8 +43,11 @@ container_images_to_pull:
 container_images_to_build:
   - "{{ searxng_mcp_image }}"
 runtime_directories:
-  - name: "nginx"
-    mode: "0755"
+  - selinux_labels:
+      - "container_file_t"
+    directories:
+      - name: "nginx"
+        mode: "0755"
 port_mapping: []
 authenticated_registries:
   - registry: "registry.redhat.io"
