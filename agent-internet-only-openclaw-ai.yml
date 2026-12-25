@@ -1,0 +1,56 @@
+- hosts: hetzners
+  vars:
+    service_user: "agentweboc"
+    service_systemd_name: "servideo-agent-internet-only-openclaw"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "present"
+    agent_vpn_enabled: false
+    _agentweboc_ssh_key_candidate: "~/.ssh/id_ecdsa_fips_agentweboc"
+    agent_profile_rules_content: |
+      # Profil d'instance : `internet-only` OpenClaw (`agentweboc`)
+
+      - Cette instance (harnais OpenClaw) dispose d'une sortie Internet directe uniquement (aucun VPN, aucun accès LAN interne ni secret d'infrastructure).
+      - Pour toute recherche ou veille web, privilégier l'outil MCP `searxng` (instance mutualisée `10.254.0.1:18081/mcp`).
+      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git/GitHub (`gh`).
+      - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (`docs/reference-modeles-endpoints-zdr.md`, aucune fuite de données hors périmètre).
+  pre_tasks:
+    - name: Vérifier la présence optionnelle de la clé SSH FIPS de agentweboc
+      ansible.builtin.stat:
+        path: "{{ _agentweboc_ssh_key_candidate }}"
+      delegate_to: localhost
+      become: false
+      register: _agentweboc_ssh_stat
+
+    - name: Assurer l'existence préalable du compte système agentweboc
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: _agentweboc_user
+
+    - name: Préparer le répertoire temporaire Ansible de agentweboc
+      ansible.builtin.file:
+        path: "{{ _agentweboc_user.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Construire les variables d'environnement de agentweboc
+      ansible.builtin.set_fact:
+        _agentweboc_env_vars: >-
+          {{
+            {'GH_TOKEN': vault_agentweboc_gh_token}
+            if (vault_agentweboc_gh_token | default('') | length) > 0
+            else {}
+          }}
+      no_log: true
+  roles:
+    - role: servideo.services.openclaw_harness
+      vars:
+        agent_ssh_private_key_file: "{{ _agentweboc_ssh_key_candidate if (_agentweboc_ssh_stat.stat.exists | default(false)) else '' }}"
+        agent_env_vars: "{{ _agentweboc_env_vars }}"
+        agent_mcp_servers: []

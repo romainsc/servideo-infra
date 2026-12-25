@@ -1,0 +1,112 @@
+FROM localhost/servideo-agent-base:latest
+
+USER root
+
+# 1. Node.js 24 LTS (requis >= 24.16.0 par OpenClaw) + CLI OpenClaw
+RUN set -eu && \
+    NODE_TGZ="$(curl -fsSL https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt | awk '/linux-x64\.tar\.xz$/ {print $2; exit}')" && \
+    test -n "${NODE_TGZ}" && \
+    curl -fsSL "https://nodejs.org/dist/latest-v24.x/${NODE_TGZ}" -o /tmp/node24.tar.xz && \
+    mkdir -p /usr/local/lib/nodejs && \
+    tar -xJf /tmp/node24.tar.xz -C /usr/local/lib/nodejs --strip-components=1 && \
+    rm -f /tmp/node24.tar.xz && \
+    ln -sf /usr/local/lib/nodejs/bin/node /usr/local/bin/node && \
+    ln -sf /usr/local/lib/nodejs/bin/npm /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/nodejs/bin/npx /usr/local/bin/npx && \
+    /usr/local/bin/node --version && \
+    /usr/local/bin/npm install -g openclaw@latest && \
+    ln -sf /usr/local/lib/nodejs/bin/openclaw /usr/local/bin/openclaw && \
+    /usr/local/bin/openclaw --version
+
+# 2. Script de projection (stdlib Python uniquement) : AGENTS.md + openclaw.json + mcp.servers
+RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
+    printf '%s\n' \
+      '#!/usr/bin/env python3' \
+      'import json' \
+      'import os' \
+      'from pathlib import Path' \
+      '' \
+      'def atomic_write(path: Path, data: bytes, mode: int) -> None:' \
+      '    path.parent.mkdir(parents=True, exist_ok=True)' \
+      '    tmp = path.with_suffix(path.suffix + ".tmp")' \
+      '    tmp.write_bytes(data)' \
+      '    os.chmod(tmp, mode)' \
+      '    os.replace(tmp, path)' \
+      '' \
+      'def project_rules(home: Path) -> None:' \
+      '    rules_dir = home / ".rules"' \
+      '    if not rules_dir.is_dir():' \
+      '        return' \
+      '    md_files = sorted(p for p in rules_dir.iterdir() if p.is_file() and p.suffix == ".md")' \
+      '    if not md_files:' \
+      '        return' \
+      '    chunks = [p.read_text(encoding="utf-8").strip() for p in md_files]' \
+      '    merged = ("\n\n---\n\n".join(c for c in chunks if c) + "\n").encode("utf-8")' \
+      '    atomic_write(home / ".openclaw" / "AGENTS.md", merged, 0o644)' \
+      '    ws_agents = home / "workspaces" / "AGENTS.md"' \
+      '    if not ws_agents.exists():' \
+      '        atomic_write(ws_agents, merged, 0o644)' \
+      '' \
+      'def load_mcp_servers(home: Path) -> dict:' \
+      '    src = home / ".secrets" / "config" / "mcp-catalog.json"' \
+      '    if not src.is_file() or src.stat().st_size == 0:' \
+      '        return {}' \
+      '    catalog = json.loads(src.read_text(encoding="utf-8"))' \
+      '    out = {}' \
+      '    for srv in catalog.get("mcpServers", []):' \
+      '        name = srv.get("name")' \
+      '        if not name:' \
+      '            continue' \
+      '        transport = srv.get("transport", "streamable_http")' \
+      '        if transport == "streamable_http":' \
+      '            entry = {"url": srv["url"], "transport": "streamable-http"}' \
+      '            if srv.get("headers"):' \
+      '                entry["headers"] = srv["headers"]' \
+      '        elif transport == "stdio":' \
+      '            entry = {"command": srv["command"], "args": srv.get("args", [])}' \
+      '            if srv.get("env"):' \
+      '                entry["env"] = srv["env"]' \
+      '        else:' \
+      '            raise ValueError(f"Transport MCP non supporte pour {name}: {transport}")' \
+      '        out[name] = entry' \
+      '    return out' \
+      '' \
+      'def project_config(home: Path) -> None:' \
+      '    src = home / ".secrets" / "config" / "openclaw.json"' \
+      '    cfg = json.loads(src.read_text(encoding="utf-8")) if (src.is_file() and src.stat().st_size > 0) else {}' \
+      '    servers = load_mcp_servers(home)' \
+      '    if servers:' \
+      '        cfg.setdefault("mcp", {})["servers"] = servers' \
+      '    dst_dir = home / ".openclaw"' \
+      '    dst_dir.mkdir(parents=True, exist_ok=True)' \
+      '    os.chmod(dst_dir, 0o700)' \
+      '    atomic_write(dst_dir / "openclaw.json", (json.dumps(cfg, indent=2) + "\n").encode("utf-8"), 0o600)' \
+      '' \
+      'def main() -> None:' \
+      '    home = Path(os.environ.get("HOME", "/home/{{ agent_container_user | default("agent") }}"))' \
+      '    project_rules(home)' \
+      '    project_config(home)' \
+      '' \
+      'if __name__ == "__main__":' \
+      '    main()' \
+      > /usr/local/libexec/servideo/openclaw-project-config.py && \
+    chmod 0755 /usr/local/libexec/servideo/openclaw-project-config.py && \
+    /usr/bin/python3 -m py_compile /usr/local/libexec/servideo/openclaw-project-config.py
+
+# 3. Hook d'entrypoint Couche 2 exécuté par /usr/local/bin/agent-entrypoint.sh
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      '/usr/bin/python3 /usr/local/libexec/servideo/openclaw-project-config.py' \
+      > /etc/servideo/entrypoint.d/50-openclaw.sh && \
+    chmod 0755 /etc/servideo/entrypoint.d/50-openclaw.sh
+
+# 4. Répertoire persistant ~/.openclaw
+RUN mkdir -p /home/{{ agent_container_user | default('agent') }}/.openclaw && \
+    chown -R {{ agent_container_uid | default(1001) }}:0 /home/{{ agent_container_user | default('agent') }}/.openclaw && \
+    chmod -R g=u /home/{{ agent_container_user | default('agent') }}/.openclaw
+
+WORKDIR /home/{{ agent_container_user | default('agent') }}/workspaces
+USER {{ agent_container_uid | default(1001) }}:0
+
+ENTRYPOINT ["/usr/local/bin/agent-entrypoint.sh"]
+CMD ["/usr/local/bin/openclaw", "gateway", "run", "--port", "18789"]
