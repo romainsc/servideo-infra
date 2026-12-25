@@ -71,7 +71,7 @@
         code=$(podman exec {{ item.container }} curl -sS -o /dev/null -w "%{http_code}" -X POST "http://10.254.0.1:18081/mcp" \
           -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
           -H "Authorization: Bearer {{ _audit_searxng_token }}" \
-          -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{} }") &&
+          -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{} ,\"clientInfo\":{\"name\":\"audit\",\"version\":\"1.0\"} } }") &&
         echo "searxng_mcp_http=${code}"
       loop:
         - user: "agentweb"
