@@ -1,6 +1,6 @@
 {
   "mcpServers": [
-{% for srv in (agent_mcp_servers | default([])) %}
+{% for srv in (_agent_effective_mcp_servers | default(agent_mcp_servers | default([]))) %}
 {% set transport = srv.transport | default('streamable_http') %}
     {
       "name": {{ srv.name | to_json }},

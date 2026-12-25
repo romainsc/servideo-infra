@@ -1,0 +1,120 @@
+---
+# Audit 100 % lecture seule E2.14 : pod mutualisé servideo-searxng + accès depuis les 4 agents.
+# Aucune modification système ; aucun secret affiché ni écrit dans le rapport.
+
+- name: Audit lecture seule servideo-searxng et des 4 agents (E2.14)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-searxng-mutualise-{{ inventory_hostname }}.md"
+    searxng_mcp_api_key_file: "{{ playbook_dir }}/../../searxng-mcp-apikey"
+
+  tasks:
+    - name: Lire le token SearXNG depuis Vault ou le fichier contrôleur
+      ansible.builtin.set_fact:
+        _audit_searxng_token: >-
+          {{
+            vault_searxng_mcp_api_key
+            if (vault_searxng_mcp_api_key | default('') | length) > 0
+            else (lookup('file', searxng_mcp_api_key_file) | trim)
+          }}
+      no_log: true
+
+    - name: Récupérer les UID des comptes searxng et agents
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item }}"
+      loop:
+        - searxng
+        - agentweb
+        - agentha
+        - agentperso
+        - agentocp
+      register: _audit_passwd
+      changed_when: false
+
+    - name: Construire la table UID par compte
+      ansible.builtin.set_fact:
+        _audit_uids: >-
+          {{
+            _audit_uids | default({})
+            | combine({item.item: (item.stdout.split(':'))[2]})
+          }}
+      loop: "{{ _audit_passwd.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Vérifier le pod servideo-searxng (status, /config braveapi, /healthz)
+      ansible.builtin.shell: |
+        podman pod ps && echo '---' && podman ps -a && echo '---' &&
+        podman exec servideo-searxng-searxng /usr/local/searxng/.venv/bin/python -c \
+          "import json, urllib.request; cfg=json.loads(urllib.request.urlopen('http://127.0.0.1:8080/config', timeout=5).read()); print(json.dumps([{'name': e['name'], 'enabled': e.get('enabled')} for e in cfg.get('engines', []) if e.get('name') in ('braveapi', 'brave')], indent=2))" &&
+        echo '---' &&
+        podman exec servideo-searxng-mcp-searxng curl -fsS http://127.0.0.1:8000/healthz
+      become: true
+      become_user: searxng
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids['searxng'] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids['searxng'] }}/bus"
+      register: _audit_searxng_pod
+      changed_when: false
+      failed_when: false
+
+    - name: Lancer en parallèle le contrôle depuis chacun des 4 pods agents
+      ansible.builtin.shell: |
+        podman pod ps && echo '---' &&
+        podman exec {{ item.container }} python3 -c "import json, pathlib; d=json.loads(pathlib.Path('/home/agent/.gemini/config/mcp_config.json').read_text()); print('mcp_servers=' + ','.join(sorted(d.get('mcpServers', {}).keys())))" &&
+        code=$(podman exec {{ item.container }} curl -sS -o /dev/null -w "%{http_code}" -X POST "http://10.254.0.1:18081/mcp" \
+          -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+          -H "Authorization: Bearer {{ _audit_searxng_token }}" \
+          -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{} }") &&
+        echo "searxng_mcp_http=${code}"
+      loop:
+        - user: "agentweb"
+          container: "servideo-agent-internet-only-agent"
+        - user: "agentha"
+          container: "servideo-agent-home-assistant-agent"
+        - user: "agentperso"
+          container: "servideo-agent-personnelle-agent"
+        - user: "agentocp"
+          container: "servideo-agent-openshift-sno-agent"
+      loop_control:
+        label: "{{ item.user }}"
+      become: true
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids[item.user] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids[item.user] }}/bus"
+      changed_when: false
+      failed_when: false
+      no_log: true
+      async: 30
+      poll: 0
+      register: _audit_agent_jobs
+
+    - name: Attendre la fin des contrôles parallèles des 4 agents
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ _audit_agent_jobs.results }}"
+      loop_control:
+        label: "{{ item.item.user }}"
+      become: true
+      become_user: "{{ item.item.user }}"
+      register: _audit_agent_results
+      until: _audit_agent_results.finished
+      retries: 15
+      delay: 2
+      failed_when: false
+      no_log: true
+
+    - name: Générer le rapport d'audit E2.14 localement
+      ansible.builtin.template:
+        src: templates/audit_searxng.md.j2
+        dest: "{{ audit_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false

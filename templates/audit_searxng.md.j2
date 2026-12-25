@@ -1,0 +1,24 @@
+# Audit E2.14 — `servideo-searxng` & 4 agents (`{{ inventory_hostname }}`)
+
+## servideo-searxng (rc={{ _audit_searxng_pod.rc | default('N/A') }})
+
+```text
+{{ _audit_searxng_pod.stdout | default('') }}
+{% if (_audit_searxng_pod.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ _audit_searxng_pod.stderr }}
+{% endif %}
+```
+
+{% for res in _audit_agent_results.results %}
+## {{ res.item.item.user }} (rc={{ res.rc | default('N/A') }})
+
+```text
+{{ res.stdout | default('') }}
+{% if (res.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ res.stderr }}
+{% endif %}
+```
+
+{% endfor %}
