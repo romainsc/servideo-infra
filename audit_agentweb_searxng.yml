@@ -1,0 +1,115 @@
+---
+# Playbook de diagnostic 100 % lecture seule pour E2.12 (agentweb / SearXNG / braveapi).
+# Aucune modification système sur les hôtes cibles ; aucun secret affiché ni écrit dans le rapport.
+
+- name: Audit lecture seule de agentweb et SearXNG (E2.12)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-agentweb-searxng-{{ inventory_hostname }}.md"
+
+  tasks:
+    - name: Récupérer l'UID et le HOME de agentweb
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - agentweb
+      register: _agentweb_passwd
+      changed_when: false
+
+    - name: Calculer l'UID de agentweb
+      ansible.builtin.set_fact:
+        _agentweb_uid: "{{ (_agentweb_passwd.stdout.split(':'))[2] }}"
+
+    - name: Lancer en parallèle les vérifications lecture seule sur hetzner001
+      ansible.builtin.shell: |
+        {{ item.cmd }}
+      loop:
+        - name: "pod_status"
+          cmd: "podman pod ps && echo '---' && podman ps -a"
+        - name: "settings_yml"
+          cmd: >-
+            podman exec servideo-agent-internet-only-searxng python3 -c
+            "import json, yaml; d=yaml.safe_load(open('/etc/searxng/settings.yml'));
+            print(json.dumps({
+              'use_default_settings': d.get('use_default_settings'),
+              'formats': d.get('search', {}).get('formats'),
+              'engines': [{
+                'name': e.get('name'),
+                'engine': e.get('engine'),
+                'disabled': e.get('disabled'),
+                'inactive': e.get('inactive'),
+                'api_key_present': bool(e.get('api_key')),
+                'api_key_len': len(str(e.get('api_key', '')))
+              } for e in d.get('engines', []) if isinstance(e, dict)]
+            }, indent=2))"
+        - name: "searxng_config_and_braveapi"
+          cmd: >-
+            podman exec servideo-agent-internet-only-searxng python3 -c
+            "import json, urllib.request, inspect, searx.engines.braveapi as b;
+            cfg=json.loads(urllib.request.urlopen('http://127.0.0.1:8080/config', timeout=5).read());
+            br=[e for e in cfg.get('engines', []) if 'brave' in e.get('name', '').lower()];
+            print(json.dumps({
+              'total_engines': len(cfg.get('engines', [])),
+              'brave_engines': br,
+              'braveapi_src_has_accept': 'Accept' in inspect.getsource(b),
+              'braveapi_src_has_cache_control': 'Cache-Control' in inspect.getsource(b)
+            }, indent=2))"
+        - name: "mcp_and_agent_config"
+          cmd: >-
+            python3 -c
+            "import json, pathlib;
+            p=pathlib.Path('/home/agentweb/gemini/config/mcp_config.json');
+            d=json.loads(p.read_text()) if p.exists() else {};
+            print(json.dumps({
+              'mcp_config_exists': p.exists(),
+              'servers': {k: {'keys': list(v.keys()), 'serverUrl': v.get('serverUrl'), 'headers_keys': list(v.get('headers', {}).keys())} for k, v in d.get('mcpServers', {}).items()}
+            }, indent=2));
+            r=pathlib.Path('/home/agentweb/rules/20-profil.md');
+            print('--- 20-profil.md ---');
+            print(r.read_text() if r.exists() else 'MISSING')"
+        - name: "logs"
+          cmd: >-
+            echo '=== mcp-searxng ===' &&
+            podman logs --tail 60 servideo-agent-internet-only-mcp-searxng 2>&1 &&
+            echo '=== searxng ===' &&
+            podman logs --tail 60 servideo-agent-internet-only-searxng 2>&1 &&
+            echo '=== agent ===' &&
+            podman logs --tail 40 servideo-agent-internet-only-agent 2>&1
+      loop_control:
+        label: "{{ item.name }}"
+      become: true
+      become_user: agentweb
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _agentweb_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _agentweb_uid }}/bus"
+      changed_when: false
+      failed_when: false
+      async: 30
+      poll: 0
+      register: _audit_jobs
+
+    - name: Attendre la fin des vérifications parallèles
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ _audit_jobs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      become: true
+      become_user: agentweb
+      register: _audit_results
+      until: _audit_results.finished
+      retries: 15
+      delay: 2
+      failed_when: false
+
+    - name: Générer le rapport de diagnostic E2.12 localement
+      ansible.builtin.template:
+        src: templates/audit_agentweb_searxng.md.j2
+        dest: "{{ audit_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false
