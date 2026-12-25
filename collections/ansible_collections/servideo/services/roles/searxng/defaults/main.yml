@@ -14,6 +14,7 @@ searxng_manage_containers_lv: true
 
 # Images du pod mutualisé
 searxng_image: "docker.io/searxng/searxng:latest"
+searxng_proxy_image: "docker.io/nginxinc/nginx-unprivileged:alpine"
 searxng_mcp_image: "servideo-mcp-searxng"
 searxng_force_pull: false
 
@@ -38,9 +39,12 @@ container_build_nocache: false
 container_pull_force: "{{ searxng_force_pull }}"
 container_images_to_pull:
   - "{{ searxng_image }}"
+  - "{{ searxng_proxy_image }}"
 container_images_to_build:
   - "{{ searxng_mcp_image }}"
-runtime_directories: []
+runtime_directories:
+  - name: "nginx"
+    mode: "0755"
 port_mapping: []
 authenticated_registries:
   - registry: "registry.redhat.io"
