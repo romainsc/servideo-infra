@@ -86,7 +86,7 @@
       delay: 2
       changed_when: false
 
-    - name: Initialiser les dépôts bare manquants dans {{ servideo_git_container_name }}
+    - name: Lancer en parallèle l'initialisation des dépôts bare manquants dans {{ servideo_git_container_name }}
       ansible.builtin.command:
         argv:
           - podman
@@ -105,3 +105,20 @@
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ servideo_git_user_data.uid }}"
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ servideo_git_user_data.uid }}/bus"
+      async: 60
+      poll: 0
+      register: _servideo_git_init_jobs
+
+    - name: Attendre la fin des initialisations de dépôts bare
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ _servideo_git_init_jobs.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.ansible_job_id is defined
+      register: _servideo_git_init_res
+      until: _servideo_git_init_res.finished
+      retries: 30
+      delay: 2
+      become: true
+      become_user: "{{ service_user }}"
