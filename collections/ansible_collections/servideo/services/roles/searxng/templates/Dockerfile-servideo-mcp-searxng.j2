@@ -13,6 +13,19 @@ RUN set -eu && \
     git clone {{ agent_mcp_searxng_repo }} /app && \
     cd /app && \
     git checkout {{ agent_mcp_searxng_ref }} && \
+    printf '%s\n' \
+      'import pathlib' \
+      'p = pathlib.Path("/app/src/mcp_searxng/server.py")' \
+      'src = p.read_text(encoding="utf-8")' \
+      'old_imp = "from mcp.server.fastmcp import FastMCP"' \
+      'new_imp = "import os\nfrom mcp.server.fastmcp import FastMCP\nfrom mcp.server.transport_security import TransportSecuritySettings"' \
+      'old_mcp = "mcp = FastMCP(\n    name=\"mcp-searxng\","' \
+      'new_mcp = "mcp = FastMCP(\n    name=\"mcp-searxng\",\n    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=[h.strip() for h in os.environ.get(\"MCP_ALLOWED_HOSTS\", \"127.0.0.1:*,localhost:*\").split(\",\") if h.strip()]),"' \
+      'assert old_imp in src and old_mcp in src, "Pattern introuvable dans server.py"' \
+      'p.write_text(src.replace(old_imp, new_imp, 1).replace(old_mcp, new_mcp, 1), encoding="utf-8")' \
+      > /tmp/patch_mcp.py && \
+    python3 /tmp/patch_mcp.py && \
+    rm -f /tmp/patch_mcp.py && \
     rm -rf /app/.git && \
     UV_NO_MANAGED_PYTHON=true UV_PYTHON=/usr/bin/python3 UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 \
       /usr/local/bin/uv sync --frozen --no-dev && \
