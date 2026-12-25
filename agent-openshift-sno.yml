@@ -1,0 +1,140 @@
+- hosts: hetzners
+  vars:
+    service_user: "agentocp"
+    service_systemd_name: "servideo-agent-openshift-sno"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "present"
+    agent_ssh_private_key_file: "~/.ssh/id_ecdsa_fips_agentocp"
+    agent_vpn_enabled: true
+    agent_extra_images_to_build:
+      - "servideo-agy-openshift-sno"
+    agentocp_kubeconfig_file: ""
+    agentocp_pull_secret_file: ""
+    agent_profile_rules_content: |
+      # Profil d'instance : `openshift-sno` (`agentocp`)
+
+      - Cette instance est dédiée aux opérations OpenShift / SNO (`oc`, `kubectl`, `openshift-install`, `coreos-installer`, `virtctl`, `nmstate`, `skopeo`, `rc`, `ansible-core`).
+      - L'accès au réseau SNO s'effectue via VPN WireGuard split-tunnel ; les credentials cluster (`kubeconfig`, `pull-secret`) sont montés en lecture seule dans `/home/agent/.secrets/ocp/`.
+      - Trois serveurs MCP RHOKP 1.0 mutualisés (`10.254.0.1:18080`) sont disponibles (`rhokp`, `rhokp-security`, `rhokp-product`) : les consulter pour la documentation Red Hat, CVE et errata.
+      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git (`servideo-git` / `gh`).
+      - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (modèles N1–N3, aucune fuite de secret cluster ou infrastructure hors périmètre).
+  pre_tasks:
+    - name: Vérifier la présence locale de la clé SSH FIPS de agentocp
+      ansible.builtin.stat:
+        path: "{{ agent_ssh_private_key_file }}"
+      delegate_to: localhost
+      become: false
+      register: _agentocp_ssh_stat
+
+    - name: Valider l'existence de la clé SSH locale de agentocp
+      ansible.builtin.assert:
+        that:
+          - _agentocp_ssh_stat.stat.exists
+        fail_msg: >-
+          Clé SSH FIPS introuvable sur le contrôleur ({{ agent_ssh_private_key_file }}).
+          Générer avec : ssh-keygen -t ecdsa -b 384 -C "agentocp-fips" -f ~/.ssh/id_ecdsa_fips_agentocp -N ""
+
+    - name: Valider la présence de la configuration WireGuard de agentocp dans Vault
+      ansible.builtin.assert:
+        that:
+          - vault_agentocp_wg_conf is defined
+          - (vault_agentocp_wg_conf | trim | length) > 0
+        fail_msg: >-
+          Définir vault_agentocp_wg_conf dans ../vault_chiffre.yaml
+          en split-tunnel strict (AllowedIPs ciblés, PresharedKey, sans 0.0.0.0/0 ni directive DNS =).
+      no_log: true
+
+    - name: Vérifier la présence optionnelle de kubeconfig et pull-secret sur le contrôleur
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+      loop:
+        - name: "kubeconfig"
+          path: "{{ agentocp_kubeconfig_file }}"
+        - name: "pull-secret"
+          path: "{{ agentocp_pull_secret_file }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when: (item.path | default('') | trim | length) > 0
+      delegate_to: localhost
+      become: false
+      register: _agentocp_ocp_files_stat
+      no_log: true
+
+    - name: Assurer l'existence préalable du compte système agentocp
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: _agentocp_user
+
+    - name: Préparer le répertoire temporaire Ansible de agentocp
+      ansible.builtin.file:
+        path: "{{ _agentocp_user.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Construire les variables d'environnement, secrets OCP et serveurs MCP RHOKP de agentocp
+      ansible.builtin.set_fact:
+        _agentocp_kubeconfig_present: >-
+          {{
+            (
+              _agentocp_ocp_files_stat.results | default([])
+              | selectattr('item.name', 'equalto', 'kubeconfig')
+              | selectattr('stat', 'defined')
+              | selectattr('stat.exists', 'equalto', true)
+              | list | length
+            ) > 0
+          }}
+        _agentocp_secret_files: >-
+          {{
+            _agentocp_secret_files | default([])
+            + (
+                [
+                  {
+                    'dest': 'secrets/ocp/' ~ item.item.name,
+                    'content': lookup('file', item.stat.path, rstrip=False),
+                    'mode': '0640'
+                  }
+                ]
+                if (item.stat is defined and item.stat.exists | default(false))
+                else []
+              )
+          }}
+      loop: "{{ _agentocp_ocp_files_stat.results | default([]) }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      no_log: true
+
+    - name: Consolider l'environnement et le catalogue MCP RHOKP de agentocp
+      ansible.builtin.set_fact:
+        _agentocp_env_vars: >-
+          {{
+            {}
+            | combine({'GH_TOKEN': vault_agentocp_gh_token} if (vault_agentocp_gh_token | default('') | length) > 0 else {})
+            | combine({'KUBECONFIG': '/home/agent/.secrets/ocp/kubeconfig'} if (_agentocp_kubeconfig_present | default(false) | bool) else {})
+          }}
+        _agentocp_mcp_servers:
+          - name: "rhokp"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp"
+          - name: "rhokp-security"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp/security"
+          - name: "rhokp-product"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp/product"
+      no_log: true
+  roles:
+    - role: servideo.services.agy_harness
+      vars:
+        agent_vpn_wg_conf: "{{ vault_agentocp_wg_conf }}"
+        agent_env_vars: "{{ _agentocp_env_vars }}"
+        agent_mcp_servers: "{{ _agentocp_mcp_servers }}"
+        agent_secret_dirs:
+          - "secrets/ocp"
+        agy_extra_secret_files: "{{ _agentocp_secret_files | default([]) }}"

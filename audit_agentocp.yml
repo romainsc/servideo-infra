@@ -1,0 +1,105 @@
+---
+# Playbook de vérification 100 % lecture seule pour E2.08 (agentocp / servideo-agent-openshift-sno).
+# Aucune modification système ; aucun secret affiché ni écrit dans le rapport.
+
+- name: Audit lecture seule de agentocp (E2.08)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-agentocp-{{ inventory_hostname }}.md"
+
+  tasks:
+    - name: Récupérer l'UID de agentocp
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - agentocp
+      register: _agentocp_passwd
+      changed_when: false
+
+    - name: Calculer l'UID de agentocp
+      ansible.builtin.set_fact:
+        _agentocp_uid: "{{ (_agentocp_passwd.stdout.split(':'))[2] }}"
+
+    - name: Lancer en parallèle les vérifications lecture seule de agentocp
+      ansible.builtin.shell: |
+        {{ item.cmd }}
+      loop:
+        - name: "pod_status"
+          cmd: "podman pod ps && echo '---' && podman ps -a"
+        - name: "wg_show"
+          cmd: "podman exec servideo-agent-openshift-sno-vpn wg show"
+        - name: "ocp_tools"
+          cmd: >-
+            podman exec servideo-agent-openshift-sno-agent sh -c
+            'oc version --client && kubectl version --client && openshift-install version &&
+            coreos-installer --version && virtctl version --client && rc --version &&
+            nmstatectl --version && skopeo --version && jq --version && gh --version &&
+            ansible-playbook --version | head -n 2'
+        - name: "rhokp_mcp"
+          cmd: >-
+            podman exec servideo-agent-openshift-sno-agent sh -c '
+            for ep in /mcp /mcp/security /mcp/product; do
+              code=$(curl -sS -o /dev/null -w "%{http_code}" -X POST "http://10.254.0.1:18080${ep}" \
+                -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" \
+                -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{} }")
+              echo "http://10.254.0.1:18080${ep} -> HTTP ${code}"
+            done'
+        - name: "agent_config_and_git"
+          cmd: >-
+            podman exec servideo-agent-openshift-sno-agent python3 -c
+            "import json, pathlib, subprocess;
+            h=pathlib.Path('/home/agent');
+            mc=h/'.gemini/config/mcp_config.json';
+            mcd=json.loads(mc.read_text()) if mc.exists() else {};
+            envf=h/'.secrets/env/agent.env';
+            env_keys=[l.split('=',1)[0] for l in envf.read_text().splitlines() if '=' in l] if envf.exists() else [];
+            print(json.dumps({
+              'settings_exists': (h/'.gemini/antigravity-cli/settings.json').exists(),
+              'agents_md_bytes': (h/'.gemini/config/plugins/servideo-global/rules/AGENTS.md').stat().st_size if (h/'.gemini/config/plugins/servideo-global/rules/AGENTS.md').exists() else 0,
+              'ssh_key_exists': (h/'.secrets/ssh/id_ecdsa_fips').exists(),
+              'env_keys': env_keys,
+              'mcp_servers': {k: v.get('serverUrl') for k, v in mcd.get('mcpServers', {}).items()}
+            }, indent=2));
+            r=subprocess.run(['git', 'ls-remote', 'ssh://git@hetzner001.servideo.org:2222/data/repos/servideo.git', 'HEAD'], capture_output=True, text=True, timeout=10);
+            print('git_ls_remote_rc=' + str(r.returncode));
+            print(r.stdout.strip() or r.stderr.strip())"
+        - name: "agent_logs"
+          cmd: "podman logs --tail 25 servideo-agent-openshift-sno-agent 2>&1"
+      loop_control:
+        label: "{{ item.name }}"
+      become: true
+      become_user: agentocp
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _agentocp_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _agentocp_uid }}/bus"
+      changed_when: false
+      failed_when: false
+      async: 30
+      poll: 0
+      register: _audit_jobs
+
+    - name: Attendre la fin des vérifications parallèles
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ _audit_jobs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      become: true
+      become_user: agentocp
+      register: _audit_results
+      until: _audit_results.finished
+      retries: 15
+      delay: 2
+      failed_when: false
+
+    - name: Générer le rapport de vérification E2.08 localement
+      ansible.builtin.template:
+        src: templates/audit_agentocp.md.j2
+        dest: "{{ audit_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false
