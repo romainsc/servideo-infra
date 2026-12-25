@@ -1,0 +1,14 @@
+# Audit E2.12 — `agentweb` / SearXNG (`{{ inventory_hostname }}`)
+
+{% for res in _audit_results.results %}
+## {{ res.item.item.name }} (rc={{ res.rc | default('N/A') }})
+
+```text
+{{ res.stdout | default('') }}
+{% if (res.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ res.stderr }}
+{% endif %}
+```
+
+{% endfor %}

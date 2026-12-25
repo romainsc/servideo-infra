@@ -103,6 +103,7 @@
         - "10-contribution.md"
       become: true
       become_user: "{{ service_user }}"
+      register: _agent_rules_base_copy
 
     - name: Déployer les règles spécifiques du profil d'instance
       ansible.builtin.copy:
@@ -112,6 +113,7 @@
       when: (agent_profile_rules_content | default('') | trim | length) > 0
       become: true
       become_user: "{{ service_user }}"
+      register: _agent_rules_profile_copy
 
     - name: Créer les répertoires de secrets dédiés
       ansible.builtin.file:
@@ -146,6 +148,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_ssh_priv_copy
 
     - name: Vérifier la présence locale de la clé SSH publique associée
       ansible.builtin.stat:
@@ -166,6 +169,7 @@
         - agent_ssh_pub_stat.stat.exists
       become: true
       become_user: "{{ service_user }}"
+      register: _agent_ssh_pub_copy
 
     - name: Déployer known_hosts SSH si fourni
       ansible.builtin.copy:
@@ -175,6 +179,7 @@
       when: (agent_ssh_known_hosts | default('') | trim | length) > 0
       become: true
       become_user: "{{ service_user }}"
+      register: _agent_known_hosts_copy
 
     - name: Déployer la configuration WireGuard split-tunnel
       ansible.builtin.copy:
@@ -185,6 +190,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_vpn_copy
 
     - name: Déployer les variables d'environnement de l'instance (secrets/env/agent.env)
       ansible.builtin.template:
@@ -195,6 +201,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_env_copy
 
     - name: Déployer le catalogue MCP agnostique (secrets/config/mcp-catalog.json)
       ansible.builtin.template:
@@ -204,6 +211,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_mcp_catalog_copy
 
     - name: Déployer les fichiers secrets dédiés aux sidecars MCP
       ansible.builtin.copy:
@@ -217,6 +225,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_mcp_secrets_copy
 
     - name: Déployer les fichiers secrets additionnels depuis Ansible Vault
       ansible.builtin.copy:
@@ -230,6 +239,7 @@
       become: true
       become_user: "{{ service_user }}"
       no_log: true
+      register: _agent_extra_secrets_copy
 
     - name: Poser le contexte SELinux container_file_t sur les répertoires persistants, règles et secrets
       ansible.builtin.shell: >-
@@ -251,4 +261,26 @@
 - name: Déployer ou supprimer le pod via servideo.pod.service
   ansible.builtin.import_role:
     name: servideo.pod.service
+  vars:
+    service_restart_requested: >-
+      {{
+        (
+          [
+            _agent_rules_base_copy | default({}),
+            _agent_rules_profile_copy | default({}),
+            _agent_ssh_priv_copy | default({}),
+            _agent_ssh_pub_copy | default({}),
+            _agent_known_hosts_copy | default({}),
+            _agent_vpn_copy | default({}),
+            _agent_env_copy | default({}),
+            _agent_mcp_catalog_copy | default({}),
+            _agent_mcp_secrets_copy | default({}),
+            _agent_extra_secrets_copy | default({})
+          ]
+          | selectattr('changed', 'defined')
+          | selectattr('changed', 'equalto', true)
+          | list
+          | length
+        ) > 0
+      }}
   when: agent_deploy_pod | default(true) | bool
