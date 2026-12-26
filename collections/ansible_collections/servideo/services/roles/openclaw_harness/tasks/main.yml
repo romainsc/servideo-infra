@@ -36,6 +36,25 @@
   when: (service_state | default('present')) == 'present'
   no_log: true
 
+- name: Vérifier que la clé Fireworks n'est pas une clé Fire Pass (fpk_)
+  ansible.builtin.assert:
+    that:
+      - not (_fw_key_check.startswith('fpk_'))
+    fail_msg: "Clé Fireworks Fire Pass (fpk_) interdite : fournir une clé API de production fw_."
+  vars:
+    _fw_key_check: >-
+      {{
+        (openclaw_fireworks_api_key | default('') | trim)
+        if ((openclaw_fireworks_api_key | default('') | trim | length) > 0)
+        else (
+          (openclaw_api_key | default('') | trim)
+          if ((openclaw_provider | default('') | trim | lower) == 'fireworks')
+          else ''
+        )
+      }}
+  when: (service_state | default('present')) == 'present'
+  no_log: true
+
 - name: Préparer les fichiers secrets de configuration openclaw
   ansible.builtin.set_fact:
     _openclaw_secret_files: >-
