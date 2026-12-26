@@ -70,9 +70,19 @@
 {% set _or_defaults = (openclaw_openrouter_n1_3_models | default([])) if ((_or_key | length) > 0) else [] %}
 {% set _all_models = _or_defaults + ([_model] if (_model | length) > 0 else []) + _fallbacks %}
 {% set _models_overrides = {} %}
+{% for _pname, _pspec in _providers_cfg.items() %}
+{%   for _pm in (_pspec.models | default([])) %}
+{%     set _full_id = _pname ~ '/' ~ _pm.id %}
+{%     if _full_id not in _models_overrides %}
+{%       set _ = _models_overrides.update({_full_id: {} }) %}
+{%     endif %}
+{%   endfor %}
+{% endfor %}
 {% for _m in _all_models %}
 {%   if (_m is string) and _m.startswith('openrouter/') and (_m not in _models_overrides) %}
 {%     set _ = _models_overrides.update({_m: {'params': {'provider': _or_zdr} } }) %}
+{%   elif (_m is string) and (_m | length) > 0 and (_m not in _models_overrides) %}
+{%     set _ = _models_overrides.update({_m: {} }) %}
 {%   endif %}
 {% endfor %}
 {% if (_models_overrides | length) > 0 %}
