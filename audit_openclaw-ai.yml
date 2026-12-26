@@ -1,0 +1,92 @@
+---
+# Audit 100 % lecture seule E6.01 / E6.02 : pod openclaw PoC (agentweboc).
+# Aucune modification système ; aucun secret affiché ni écrit dans le rapport.
+
+- name: Audit lecture seule openclaw PoC agentweboc (E6.01 / E6.02)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-openclaw-{{ inventory_hostname }}.md"
+
+  tasks:
+    - name: Récupérer l'UID de agentweboc
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - agentweboc
+      register: _audit_passwd
+      changed_when: false
+
+    - name: Calculer l'UID de agentweboc
+      ansible.builtin.set_fact:
+        _audit_uid: "{{ (_audit_passwd.stdout.split(':'))[2] }}"
+
+    - name: Lancer en parallèle les vérifications lecture seule de agentweboc
+      ansible.builtin.shell: |
+        {{ item.cmd }}
+      loop:
+        - name: "pod_status"
+          cmd: "podman pod ps && echo '---' && podman ps -a"
+        - name: "openclaw_versions_and_config"
+          cmd: >-
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c
+            'node --version && openclaw --version' &&
+            podman exec servideo-agent-internet-only-openclaw-agent python3 -c
+            "import json, pathlib;
+            h=pathlib.Path('/home/agent');
+            cfg=json.loads((h/'.openclaw/openclaw.json').read_text()) if (h/'.openclaw/openclaw.json').exists() else {};
+            print(json.dumps({
+              'openclaw_json_exists': (h/'.openclaw/openclaw.json').exists(),
+              'openclaw_agents_md_bytes': (h/'.openclaw/AGENTS.md').stat().st_size if (h/'.openclaw/AGENTS.md').exists() else 0,
+              'gateway': {k: v for k, v in cfg.get('gateway', {}).items() if k != 'auth'},
+              'gateway_token_set': bool(cfg.get('gateway', {}).get('auth', {}).get('token')),
+              'mcp_servers': list(cfg.get('mcp', {}).get('servers', {}).keys()),
+              'model_primary': cfg.get('agents', {}).get('defaults', {}).get('model', {}).get('primary'),
+              'env_var_keys': list(cfg.get('env', {}).get('vars', {}).keys())
+            }, indent=2))"
+        - name: "gateway_and_searxng_http"
+          cmd: >-
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c '
+            gw_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:18789/");
+            echo "gateway_loopback_http=${gw_code}";
+            int_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://10.254.0.1:18789/");
+            echo "gateway_int0_http=${int_code}"'
+        - name: "agent_logs"
+          cmd: "podman logs --tail 40 servideo-agent-internet-only-openclaw-agent 2>&1"
+      loop_control:
+        label: "{{ item.name }}"
+      become: true
+      become_user: agentweboc
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uid }}/bus"
+      changed_when: false
+      failed_when: false
+      async: 30
+      poll: 0
+      register: _audit_jobs
+
+    - name: Attendre la fin des vérifications parallèles
+      ansible.builtin.async_status:
+        jid: "{{ item.ansible_job_id }}"
+      loop: "{{ _audit_jobs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      become: true
+      become_user: agentweboc
+      register: _audit_results
+      until: _audit_results.finished
+      retries: 15
+      delay: 2
+      failed_when: false
+
+    - name: Générer le rapport d'audit OpenClaw localement
+      ansible.builtin.template:
+        src: templates/audit_openclaw-ai.md.j2
+        dest: "{{ audit_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false

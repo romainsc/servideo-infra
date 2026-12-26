@@ -151,3 +151,23 @@
 - name: Déployer ou supprimer le pod via servideo.pod.service
   ansible.builtin.import_role:
     name: servideo.pod.service
+  vars:
+    service_restart_requested: "{{ (rhokp_force_pull | bool) or (lookup('vars', 'service_restart_requested', default=false) | bool) }}"
+
+- name: Purger les anciennes images et couches Podman après mise à jour RHOKP
+  ansible.builtin.command:
+    argv:
+      - podman
+      - image
+      - prune
+      - -a
+      - -f
+  become: true
+  become_user: "{{ service_user }}"
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ rhokp_user_data.uid }}"
+  register: _rhokp_prune
+  changed_when: "(_rhokp_prune.stdout | trim | length) > 0"
+  when:
+    - service_state == "present"
+    - rhokp_force_pull | bool

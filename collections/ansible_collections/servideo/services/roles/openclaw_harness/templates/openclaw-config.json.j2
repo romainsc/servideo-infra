@@ -1,0 +1,36 @@
+{% set _provider = (openclaw_provider | default('') | trim | lower) %}
+{% set _api_key = (openclaw_api_key | default('') | trim) %}
+{% set _model = (openclaw_model | default('') | trim) %}
+{% set _env_var_map = {
+  'baseten': 'BASETEN_API_KEY',
+  'openrouter': 'OPENROUTER_API_KEY',
+  'deepinfra': 'DEEPINFRA_API_KEY',
+  'nebius': 'NEBIUS_API_KEY',
+  'fireworks': 'FIREWORKS_API_KEY'
+} %}
+{% set _cfg = {
+  'agents': {
+    'defaults': {
+      'workspace': '/home/' ~ (agent_container_user | default('agent')) ~ '/workspaces'
+    }
+  },
+  'gateway': {
+    'mode': 'local',
+    'port': (openclaw_gateway_port | int),
+    'bind': openclaw_gateway_bind,
+    'auth': {
+      'mode': 'token',
+      'token': _openclaw_gateway_token
+    },
+    'controlUi': {
+      'enabled': true
+    }
+  }
+} %}
+{% if (_provider in _env_var_map) and ((_api_key | length) > 0) %}
+{% set _ = _cfg.update({'env': {'vars': {_env_var_map[_provider]: _api_key} } }) %}
+{% endif %}
+{% if (_model | length) > 0 %}
+{% set _ = _cfg['agents']['defaults'].update({'model': {'primary': _model} }) %}
+{% endif %}
+{{ _cfg | to_nice_json }}

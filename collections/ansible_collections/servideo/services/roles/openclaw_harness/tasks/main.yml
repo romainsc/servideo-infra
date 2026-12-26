@@ -1,0 +1,65 @@
+---
+# Adaptateur de harnais OpenClaw (Couche 2 — E6.01).
+# Prépare le token gateway sur le contrôleur, la configuration openclaw.json
+# (avec garde-fous ZDR) et délègue le socle commun à servideo.services.agent_base.
+
+- name: Générer le token gateway OpenClaw sur le contrôleur s'il est absent et non fourni par Vault
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    python3 -c 'import secrets; print(secrets.token_hex(32))' > "{{ openclaw_gateway_token_file }}"
+  args:
+    creates: "{{ openclaw_gateway_token_file }}"
+  when:
+    - (service_state | default('present')) == 'present'
+    - (vault_openclaw_gateway_token | default('') | length) == 0
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Préparer la configuration spécifique au harnais openclaw
+  ansible.builtin.set_fact:
+    _openclaw_gateway_token: >-
+      {{
+        vault_openclaw_gateway_token
+        if (vault_openclaw_gateway_token | default('') | length) > 0
+        else (lookup('file', openclaw_gateway_token_file) | trim)
+      }}
+    _openclaw_persistent_dirs: >-
+      {{
+        (
+          ['workspaces', 'openclaw']
+          + (agent_persistent_dirs | default([]))
+          + (openclaw_extra_persistent_dirs | default([]))
+        ) | unique
+      }}
+  when: (service_state | default('present')) == 'present'
+  no_log: true
+
+- name: Préparer les fichiers secrets de configuration openclaw
+  ansible.builtin.set_fact:
+    _openclaw_secret_files: >-
+      {{
+        [
+          {
+            'dest': 'secrets/config/openclaw.json',
+            'content': lookup('ansible.builtin.template', 'openclaw-config.json.j2'),
+            'mode': '0640'
+          }
+        ]
+        + (agent_secret_files | default([]))
+        + (openclaw_extra_secret_files | default([]))
+      }}
+  when: (service_state | default('present')) == 'present'
+  no_log: true
+
+- name: Déployer ou supprimer le pod via le socle commun servideo.services.agent_base
+  ansible.builtin.import_role:
+    name: servideo.services.agent_base
+  vars:
+    agent_harness_images_to_build:
+      - "servideo-openclaw"
+    agent_persistent_dirs: "{{ _openclaw_persistent_dirs | default(['workspaces', 'openclaw']) }}"
+    agent_persistent_dir_modes:
+      openclaw: "1770"
+    agent_secret_files: "{{ _openclaw_secret_files | default([]) }}"

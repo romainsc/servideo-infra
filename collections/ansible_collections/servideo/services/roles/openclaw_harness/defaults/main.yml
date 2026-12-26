@@ -1,0 +1,15 @@
+---
+# Paramètres par défaut de l'adaptateur openclaw (Couche 2 — E6.01)
+
+openclaw_gateway_port: 18789
+openclaw_gateway_bind: "lan"
+openclaw_gateway_token_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-gateway-token"
+
+# Fournisseur d'inférence ZDR optionnel (baseten | openrouter | deepinfra | nebius | fireworks)
+openclaw_provider: "{{ vault_openclaw_provider | default('') }}"
+openclaw_api_key: "{{ vault_openclaw_api_key | default('') }}"
+openclaw_model: "{{ vault_openclaw_model | default('') }}"
+
+# Extensions optionnelles par instance (fusionnées avec agent_base)
+openclaw_extra_persistent_dirs: []
+openclaw_extra_secret_files: []
