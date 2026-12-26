@@ -21,8 +21,11 @@ openclaw_sandbox_host_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_us
 
 # Gouvernance skills Mode B (mixte — allowBundled vide avant inventaire réel)
 openclaw_skills_allow_bundled: []
+openclaw_skills_disabled: []
 openclaw_skills_allow_uploaded_archives: false
 openclaw_custom_skills_enabled: true
+openclaw_install_summarize: true
+openclaw_install_blogwatcher: true
 
 # Clés API par fournisseur (multi-provider ZDR)
 openclaw_baseten_api_key: "{{ vault_baseten_api_key | default('') }}"

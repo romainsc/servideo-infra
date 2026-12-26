@@ -18,6 +18,22 @@ RUN set -eu && \
     ln -sf /usr/local/lib/nodejs/bin/openclaw /usr/local/bin/openclaw && \
     /usr/local/bin/openclaw --version
 
+{% if (openclaw_install_summarize | default(true) | bool) or (openclaw_install_blogwatcher | default(true) | bool) %}
+# 1b. CLIs des skills OpenClaw retenus (summarize en mode --extract, blogwatcher RSS/Atom local)
+RUN set -eu{% if openclaw_install_summarize | default(true) | bool %} && \
+    /usr/local/bin/npm install -g @steipete/summarize && \
+    ln -sf /usr/local/lib/nodejs/bin/summarize /usr/local/bin/summarize && \
+    /usr/local/bin/summarize --version{% endif %}{% if openclaw_install_blogwatcher | default(true) | bool %} && \
+    GO_VER="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -n 1 | tr -d '\r')" && \
+    test -n "${GO_VER}" && \
+    mkdir -p /tmp/go-dl && \
+    curl -fsSL "https://go.dev/dl/${GO_VER}.linux-amd64.tar.gz" -o /tmp/go-dl/go.tar.gz && \
+    tar -C /tmp/go-dl -xzf /tmp/go-dl/go.tar.gz && \
+    GOBIN=/usr/local/bin /tmp/go-dl/go/bin/go install github.com/Hyaxia/blogwatcher/cmd/blogwatcher@latest && \
+    rm -rf /tmp/go-dl /root/go /root/.cache/go-build && \
+    /usr/local/bin/blogwatcher --help >/dev/null{% endif %}
+{% endif %}
+
 # 2. Script de projection (stdlib Python uniquement) : AGENTS.md + openclaw.json + mcp.servers
 RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
     printf '%s\n' \

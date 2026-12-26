@@ -7,6 +7,7 @@
 {% set _sandbox_enabled = (openclaw_sandbox_ssh_enabled | default(false) | bool) %}
 {% set _sandbox_port = (openclaw_sandbox_ssh_port | default(2222) | int) %}
 {% set _allow_bundled = (openclaw_skills_allow_bundled | default([])) %}
+{% set _disabled_skills = (openclaw_skills_disabled | default([])) %}
 {% set _allow_archives = (openclaw_skills_allow_uploaded_archives | default(false) | bool) %}
 {% set _custom_skills = (openclaw_custom_skills_enabled | default(false) | bool) %}
 {% set _or_zdr = (openclaw_openrouter_zdr_params | default({'zdr': true, 'data_collection': 'deny'})) %}
@@ -128,13 +129,24 @@
 {% if (_models_overrides | length) > 0 %}
 {%   set _ = _cfg['agents']['defaults'].update({'models': _models_overrides}) %}
 {% endif %}
-{% if _custom_skills or (_allow_bundled | length) > 0 or (not _allow_archives) %}
+{% if _custom_skills or (_allow_bundled | length) > 0 or (_disabled_skills | length) > 0 or (not _allow_archives) %}
 {%   set _skills_cfg = {'install': {'allowUploadedArchives': _allow_archives} } %}
 {%   if _custom_skills %}
 {%     set _ = _skills_cfg.update({'load': {'extraDirs': ['/home/' ~ _user ~ '/.servideo-skills']} }) %}
 {%   endif %}
 {%   if (_allow_bundled | length) > 0 %}
 {%     set _ = _skills_cfg.update({'allowBundled': _allow_bundled}) %}
+{%   endif %}
+{%   if (_disabled_skills | length) > 0 %}
+{%     set _skills_entries = {} %}
+{%     for _s in _disabled_skills %}
+{%       if (_s is string) and (_s | trim | length) > 0 %}
+{%         set _ = _skills_entries.update({_s | trim: {'enabled': false} }) %}
+{%       endif %}
+{%     endfor %}
+{%     if (_skills_entries | length) > 0 %}
+{%       set _ = _skills_cfg.update({'entries': _skills_entries}) %}
+{%     endif %}
 {%   endif %}
 {%   set _ = _cfg.update({'skills': _skills_cfg}) %}
 {% endif %}

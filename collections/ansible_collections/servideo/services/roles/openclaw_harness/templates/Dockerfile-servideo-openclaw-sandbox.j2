@@ -1,4 +1,4 @@
-FROM localhost/servideo-agent-base:latest
+FROM localhost/servideo-openclaw:latest
 
 USER root
 
@@ -102,3 +102,4 @@ RUN printf '%s\n' \
 
 EXPOSE {{ openclaw_sandbox_ssh_port | default(2222) }}
 ENTRYPOINT ["/usr/local/bin/openclaw-sandbox-entrypoint.sh"]
+CMD []

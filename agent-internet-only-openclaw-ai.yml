@@ -17,6 +17,23 @@
         ])
       }}
     openclaw_subagent_model: "{{ vault_openclaw_subagent_model | default('fireworks/accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b') }}"
+    openclaw_skills_allow_bundled:
+      - "github"
+      - "gh-issues"
+      - "diagram-maker"
+      - "visualize"
+      - "weather"
+      - "clawhub"
+      - "skill-creator"
+      - "spike"
+      - "summarize"
+      - "blogwatcher"
+    openclaw_skills_disabled:
+      - "canvas"
+      - "add-model-provider"
+      - "cloud-image-bake"
+      - "configure-channel"
+      - "diagnose-gateway"
     _agentweboc_ssh_key_candidate: "~/.ssh/id_ecdsa_fips_agentweboc"
     agent_profile_rules_content: |
       # Profil d'instance : `internet-only` OpenClaw (`agentweboc`)
@@ -25,7 +42,8 @@
       - Pour toute recherche ou veille web, privilégier l'outil MCP `searxng` (instance mutualisée `10.254.0.1:18081/mcp`).
       - Trois serveurs MCP RHOKP 1.0 mutualisés (`10.254.0.1:18080`) sont disponibles (`rhokp`, `rhokp-security`, `rhokp-product`) : consulter le skill `redhat-rhokp-docs` pour toute question Red Hat (usage interne EULA strict, zéro republication publique).
       - Stratégie modèles N1–3 ZDR : orchestrateur principal `Super VL 120B` (`baseten` → `nebius` EU → `openrouter` → `deepinfra`), sous-agents rapides/éco (`sessions_spawn`) sur `Nemotron 3.5 Lightning` (`fireworks` → `deepinfra` → `openrouter`, idéal pour résumer des pages web non fiables), escalade raisonnement lourd sur `Nemotron 3 Ultra 550B`.
-      - Exécution isolée (`S1`) : toutes les commandes shell et outils (`pandoc`, `xelatex`, `mmdc`, `graphviz`, `git`, `gh`) s'exécutent dans le sidecar `sandbox` sans secrets (`workspaces` uniquement).
+      - Exécution isolée (`S1`) : toutes les commandes shell et outils (`pandoc`, `xelatex`, `mmdc`, `graphviz`, `git`, `gh`, `summarize`, `blogwatcher`) s'exécutent dans le sidecar `sandbox` sans secrets (`workspaces` uniquement).
+      - Extraction & veille (`ZDR`) : utiliser `summarize --extract` (extraction pure sans appel LLM externe non-ZDR ; réaliser la synthèse via le modèle OpenClaw N1–3 ZDR) et `blogwatcher` pour le suivi local de flux RSS/Atom.
       - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (`docs/reference-modeles-endpoints-zdr.md`, aucune fuite de données hors périmètre).
   pre_tasks:
     - name: Vérifier la présence optionnelle de la clé SSH FIPS de agentweboc
