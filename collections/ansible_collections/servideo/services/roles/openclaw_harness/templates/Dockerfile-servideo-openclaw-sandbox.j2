@@ -65,8 +65,6 @@ RUN printf '%s\n' \
       'AGENT_USER="{{ agent_container_user | default("agent") }}"' \
       'AGENT_UID="{{ agent_container_uid | default(1001) }}"' \
       'AGENT_HOME="/home/${AGENT_USER}"' \
-      'chmod 0750 "$AGENT_HOME"' \
-      'chown "${AGENT_UID}:0" "$AGENT_HOME"' \
       'mkdir -p /run/sshd /var/empty/sshd' \
       'chmod 0755 /run/sshd /var/empty/sshd' \
       'cp -f "$AGENT_HOME/.sandbox-server/ssh_host_ecdsa_key" /run/sshd/ssh_host_ecdsa_key' \

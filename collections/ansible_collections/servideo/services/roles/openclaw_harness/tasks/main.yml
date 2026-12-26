@@ -51,7 +51,7 @@
     _openclaw_persistent_dirs: >-
       {{
         (
-          ['workspaces', 'openclaw']
+          ['workspaces', 'openclaw', 'openclaw/logs', 'openclaw/workspace']
           + (['skills'] if (openclaw_custom_skills_enabled | default(false) | bool) else [])
           + (agent_persistent_dirs | default([]))
           + (openclaw_extra_persistent_dirs | default([]))
@@ -170,6 +170,8 @@
     agent_persistent_dirs: "{{ _openclaw_persistent_dirs | default(['workspaces', 'openclaw']) }}"
     agent_persistent_dir_modes:
       openclaw: "1770"
+      "openclaw/logs": "0770"
+      "openclaw/workspace": "0770"
       skills: "0750"
     agent_secret_dirs: "{{ _openclaw_secret_dirs | default([]) }}"
     agent_secret_files: "{{ _openclaw_secret_files | default([]) }}"
