@@ -127,6 +127,22 @@
     - (service_state | default('present')) == 'present'
     - openclaw_custom_skills_enabled | default(false) | bool
 
+- name: Assurer le propriétaire et les droits 0770 sur openclaw/logs et openclaw/workspace (subuid)
+  ansible.builtin.file:
+    path: "{{ _openclaw_user_data.home }}/{{ item }}"
+    state: directory
+    owner: "{{ service_user }}"
+    group: "{{ service_user }}"
+    mode: '0770'
+  loop:
+    - "openclaw/logs"
+    - "openclaw/workspace"
+  become: true
+  when:
+    - (service_state | default('present')) == 'present'
+    - _openclaw_user_data is defined
+    - _openclaw_user_data.home is defined
+
 - name: Déployer les skills maison Servidéo dans ~/skills (montés en ro dans le gateway)
   ansible.builtin.copy:
     src: "skills/"
