@@ -73,6 +73,9 @@ RUN printf '%s\n' \
       'cp -f "$AGENT_HOME/.sandbox-server/authorized_keys" /etc/ssh/sandbox_authorized_keys' \
       'chown 0:0 /etc/ssh/sandbox_authorized_keys' \
       'chmod 0644 /etc/ssh/sandbox_authorized_keys' \
+      'mkdir -p "$AGENT_HOME/workspaces/openclaw"' \
+      'chown "${AGENT_UID}:0" "$AGENT_HOME/workspaces/openclaw"' \
+      'chmod 0700 "$AGENT_HOME/workspaces/openclaw"' \
       'mkdir -p "$AGENT_HOME/.ssh"' \
       'chown "${AGENT_UID}:0" "$AGENT_HOME/.ssh"' \
       'chmod 0700 "$AGENT_HOME/.ssh"' \
