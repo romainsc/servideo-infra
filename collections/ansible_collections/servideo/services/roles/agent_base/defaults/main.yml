@@ -139,6 +139,7 @@ agent_containers_lv_size: "20g"
 # Répertoires persistants, règles globales et secrets
 agent_persistent_dirs:
   - "workspaces"
+agent_persistent_dir_modes: {}
 agent_profile_rules_content: ""
 agent_env_vars: {}
 agent_secret_dirs: []

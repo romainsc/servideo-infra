@@ -60,4 +60,6 @@
     agent_harness_images_to_build:
       - "servideo-openclaw"
     agent_persistent_dirs: "{{ _openclaw_persistent_dirs | default(['workspaces', 'openclaw']) }}"
+    agent_persistent_dir_modes:
+      openclaw: "1770"
     agent_secret_files: "{{ _openclaw_secret_files | default([]) }}"

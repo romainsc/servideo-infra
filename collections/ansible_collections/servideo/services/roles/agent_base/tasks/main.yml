@@ -80,7 +80,7 @@
       ansible.builtin.file:
         path: "{{ agent_user_data.home }}/{{ item }}"
         state: directory
-        mode: '0770'
+        mode: "{{ agent_persistent_dir_modes[item] | default('0770') }}"
       loop: "{{ agent_persistent_dirs | default([]) }}"
       become: true
       become_user: "{{ service_user }}"
