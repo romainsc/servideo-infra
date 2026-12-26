@@ -6,9 +6,56 @@ openclaw_gateway_bind: "lan"
 openclaw_gateway_token_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-gateway-token"
 
 # Fournisseur d'inférence ZDR optionnel (baseten | openrouter | deepinfra | nebius | fireworks)
+# Rétrocompatibilité mono-provider
 openclaw_provider: "{{ vault_openclaw_provider | default('') }}"
 openclaw_api_key: "{{ vault_openclaw_api_key | default('') }}"
 openclaw_model: "{{ vault_openclaw_model | default('') }}"
+openclaw_model_fallbacks: "{{ vault_openclaw_model_fallbacks | default([]) }}"
+
+# Clés API par fournisseur (multi-provider ZDR)
+openclaw_baseten_api_key: "{{ vault_baseten_api_key | default('') }}"
+openclaw_openrouter_api_key: "{{ vault_openrouter_api_key | default('') }}"
+openclaw_deepinfra_api_key: "{{ vault_deepinfra_api_key | default('') }}"
+openclaw_nebius_api_key: "{{ vault_nebius_api_key | default('') }}"
+openclaw_fireworks_api_key: "{{ vault_fireworks_api_key | default('') }}"
+
+# Garde-fous ZDR pour OpenRouter (provider natif OpenClaw, non écrasé dans models.providers)
+openclaw_openrouter_zdr_params:
+  zdr: true
+  data_collection: "deny"
+
+# Catalogue des fournisseurs OpenAI-completions (schéma Zod OpenClaw strict)
+openclaw_providers_catalog:
+  baseten:
+    base_url: "https://inference.baseten.co/v1"
+    env_var: "BASETEN_API_KEY"
+    api_key: "{{ openclaw_baseten_api_key }}"
+    models:
+      - id: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
+        name: "Nemotron 3.5 Super VL 120B (Baseten ZDR)"
+  nebius:
+    base_url: "https://api.tokenfactory.nebius.com/v1"
+    env_var: "NEBIUS_API_KEY"
+    api_key: "{{ openclaw_nebius_api_key }}"
+    models:
+      - id: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
+        name: "Nemotron 3.5 Super VL 120B (Nebius EU ZDR)"
+  deepinfra:
+    base_url: "https://api.deepinfra.com/v1/openai"
+    env_var: "DEEPINFRA_API_KEY"
+    api_key: "{{ openclaw_deepinfra_api_key }}"
+    models:
+      - id: "allenai/OLMo-3.1-32B-Instruct"
+        name: "OLMo 3.1 32B Instruct (DeepInfra N1 ZDR)"
+      - id: "ibm-granite/granite-4.2-3b"
+        name: "Granite 4.2 3B (DeepInfra ZDR)"
+  fireworks:
+    base_url: "https://api.fireworks.ai/inference/v1"
+    env_var: "FIREWORKS_API_KEY"
+    api_key: "{{ openclaw_fireworks_api_key }}"
+    models:
+      - id: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
+        name: "Nemotron 3.5 Lightning (Fireworks ZDR)"
 
 # Extensions optionnelles par instance (fusionnées avec agent_base)
 openclaw_extra_persistent_dirs: []

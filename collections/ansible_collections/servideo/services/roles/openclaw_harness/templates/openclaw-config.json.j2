@@ -1,13 +1,37 @@
 {% set _provider = (openclaw_provider | default('') | trim | lower) %}
 {% set _api_key = (openclaw_api_key | default('') | trim) %}
 {% set _model = (openclaw_model | default('') | trim) %}
-{% set _env_var_map = {
-  'baseten': 'BASETEN_API_KEY',
-  'openrouter': 'OPENROUTER_API_KEY',
-  'deepinfra': 'DEEPINFRA_API_KEY',
-  'nebius': 'NEBIUS_API_KEY',
-  'fireworks': 'FIREWORKS_API_KEY'
-} %}
+{% set _fallbacks = (openclaw_model_fallbacks | default([])) %}
+{% set _or_zdr = (openclaw_openrouter_zdr_params | default({'zdr': true, 'data_collection': 'deny'})) %}
+{% set _env_vars = {} %}
+{% set _providers_cfg = {} %}
+{% set _catalog = (openclaw_providers_catalog | default({})) %}
+{% for _name, _spec in _catalog.items() %}
+{%   set _k = (_spec.api_key | default('') | trim) %}
+{%   if (_k | length) == 0 and _name == _provider and (_api_key | length) > 0 %}
+{%     set _k = _api_key %}
+{%   endif %}
+{%   if (_k | length) > 0 %}
+{%     set _ = _env_vars.update({_spec.env_var: _k}) %}
+{%     if (_spec.models | default([]) | length) > 0 %}
+{%       set _ = _providers_cfg.update({
+           _name: {
+             'baseUrl': _spec.base_url,
+             'apiKey': '${' ~ _spec.env_var ~ '}',
+             'api': 'openai-completions',
+             'models': _spec.models
+           }
+         }) %}
+{%     endif %}
+{%   endif %}
+{% endfor %}
+{% set _or_key = (openclaw_openrouter_api_key | default('') | trim) %}
+{% if (_or_key | length) == 0 and _provider == 'openrouter' and (_api_key | length) > 0 %}
+{%   set _or_key = _api_key %}
+{% endif %}
+{% if (_or_key | length) > 0 %}
+{%   set _ = _env_vars.update({'OPENROUTER_API_KEY': _or_key}) %}
+{% endif %}
 {% set _cfg = {
   'agents': {
     'defaults': {
@@ -27,10 +51,30 @@
     }
   }
 } %}
-{% if (_provider in _env_var_map) and ((_api_key | length) > 0) %}
-{% set _ = _cfg.update({'env': {'vars': {_env_var_map[_provider]: _api_key} } }) %}
+{% if (_env_vars | length) > 0 %}
+{%   set _ = _cfg.update({'env': {'vars': _env_vars} }) %}
 {% endif %}
-{% if (_model | length) > 0 %}
-{% set _ = _cfg['agents']['defaults'].update({'model': {'primary': _model} }) %}
+{% if (_providers_cfg | length) > 0 %}
+{%   set _ = _cfg.update({'models': {'mode': 'merge', 'providers': _providers_cfg} }) %}
+{% endif %}
+{% if (_model | length) > 0 or (_fallbacks | length) > 0 %}
+{%   set _model_cfg = {} %}
+{%   if (_model | length) > 0 %}
+{%     set _ = _model_cfg.update({'primary': _model}) %}
+{%   endif %}
+{%   if (_fallbacks | length) > 0 %}
+{%     set _ = _model_cfg.update({'fallbacks': _fallbacks}) %}
+{%   endif %}
+{%   set _ = _cfg['agents']['defaults'].update({'model': _model_cfg}) %}
+{% endif %}
+{% set _all_models = ([_model] if (_model | length) > 0 else []) + _fallbacks %}
+{% set _models_overrides = {} %}
+{% for _m in _all_models %}
+{%   if (_m is string) and _m.startswith('openrouter/') %}
+{%     set _ = _models_overrides.update({_m: {'params': {'provider': _or_zdr} } }) %}
+{%   endif %}
+{% endfor %}
+{% if (_models_overrides | length) > 0 %}
+{%   set _ = _cfg['agents']['defaults'].update({'models': _models_overrides}) %}
 {% endif %}
 {{ _cfg | to_nice_json }}

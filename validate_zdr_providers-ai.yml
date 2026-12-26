@@ -1,0 +1,220 @@
+---
+# Validation parallèle des 6 fournisseurs d'inférence ZDR depuis le pod agentweboc (E6.01 / E6.02).
+# Aucune clé API ni token IAM n'est passé en argument CLI, loggé ou écrit dans le rapport.
+
+- name: Valider les 6 fournisseurs d'inférence ZDR (agentweboc)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    validate_output_file: "/tmp/validate-zdr-providers-{{ inventory_hostname }}.md"
+    validate_container_name: "servideo-agent-internet-only-openclaw-agent"
+    validate_remote_script: "/home/agentweboc/.ansible/tmp/validate_zdr_providers-ai.py"
+    validate_container_script: "/tmp/validate_zdr_providers-ai.py"
+    validate_baseten_model: ""
+    validate_nebius_model: ""
+    validate_openrouter_model: ""
+    validate_deepinfra_model: ""
+    validate_fireworks_model: ""
+    validate_watsonx_model: ""
+    validate_watsonx_region: "{{ vault_watsonx_region | default('eu-de') }}"
+    _validate_providers:
+      - name: "baseten"
+        payload:
+          provider: "baseten"
+          api_key: "{{ vault_baseten_api_key | default('') }}"
+          model: "{{ validate_baseten_model }}"
+      - name: "nebius"
+        payload:
+          provider: "nebius"
+          api_key: "{{ vault_nebius_api_key | default('') }}"
+          model: "{{ validate_nebius_model }}"
+      - name: "openrouter"
+        payload:
+          provider: "openrouter"
+          api_key: "{{ vault_openrouter_api_key | default('') }}"
+          model: "{{ validate_openrouter_model }}"
+      - name: "deepinfra"
+        payload:
+          provider: "deepinfra"
+          api_key: "{{ vault_deepinfra_api_key | default('') }}"
+          model: "{{ validate_deepinfra_model }}"
+      - name: "fireworks"
+        payload:
+          provider: "fireworks"
+          api_key: "{{ vault_fireworks_api_key | default('') }}"
+          model: "{{ validate_fireworks_model }}"
+      - name: "watsonx"
+        payload:
+          provider: "watsonx"
+          api_key: "{{ vault_watsonx_api_key | default('') }}"
+          model: "{{ validate_watsonx_model }}"
+          project_id: "{{ vault_watsonx_project_id | default('') }}"
+          region: "{{ validate_watsonx_region }}"
+
+  tasks:
+    - name: Récupérer l'UID de agentweboc
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - agentweboc
+      register: _validate_passwd
+      changed_when: false
+
+    - name: Calculer l'UID de agentweboc
+      ansible.builtin.set_fact:
+        _validate_uid: "{{ (_validate_passwd.stdout.split(':'))[2] }}"
+
+    - name: Exécuter la validation ZDR dans le conteneur agentweboc
+      block:
+        - name: Copier le script de validation sur hetzner001
+          ansible.builtin.copy:
+            src: "scripts/validate_zdr_providers-ai.py"
+            dest: "{{ validate_remote_script }}"
+            owner: agentweboc
+            group: agentweboc
+            mode: '0700'
+          become: true
+          become_user: agentweboc
+          changed_when: false
+
+        - name: Copier le script de validation dans le conteneur agentweboc
+          ansible.builtin.command:
+            argv:
+              - podman
+              - cp
+              - "{{ validate_remote_script }}"
+              - "{{ validate_container_name }}:{{ validate_container_script }}"
+          become: true
+          become_user: agentweboc
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _validate_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _validate_uid }}/bus"
+          changed_when: false
+
+        - name: Lancer en parallèle la validation OpenClaw config validate
+          ansible.builtin.command:
+            argv:
+              - podman
+              - exec
+              - "{{ validate_container_name }}"
+              - /usr/local/bin/openclaw
+              - config
+              - validate
+          become: true
+          become_user: agentweboc
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _validate_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _validate_uid }}/bus"
+          changed_when: false
+          failed_when: false
+          async: 30
+          poll: 0
+          register: _validate_config_job
+
+        - name: Lancer en parallèle la validation des 6 fournisseurs ZDR
+          ansible.builtin.command:
+            argv:
+              - podman
+              - exec
+              - -i
+              - "{{ validate_container_name }}"
+              - /usr/bin/python3
+              - "{{ validate_container_script }}"
+            stdin: "{{ item.payload | to_json }}"
+          loop: "{{ _validate_providers }}"
+          loop_control:
+            label: "{{ item.name }}"
+          become: true
+          become_user: agentweboc
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _validate_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _validate_uid }}/bus"
+          changed_when: false
+          failed_when: false
+          no_log: true
+          async: 90
+          poll: 0
+          register: _validate_jobs
+
+        - name: Attendre la fin de la validation OpenClaw config
+          ansible.builtin.async_status:
+            jid: "{{ _validate_config_job.ansible_job_id }}"
+          become: true
+          become_user: agentweboc
+          register: _validate_config_result
+          until: _validate_config_result.finished
+          retries: 15
+          delay: 2
+          failed_when: false
+
+        - name: Attendre la fin des validations fournisseurs ZDR
+          ansible.builtin.async_status:
+            jid: "{{ item.ansible_job_id }}"
+          loop: "{{ _validate_jobs.results }}"
+          loop_control:
+            label: "{{ item.item.name }}"
+          become: true
+          become_user: agentweboc
+          register: _validate_results
+          until: _validate_results.finished
+          retries: 45
+          delay: 2
+          failed_when: false
+      always:
+        - name: Supprimer le script temporaire dans le conteneur agentweboc
+          ansible.builtin.command:
+            argv:
+              - podman
+              - exec
+              - "{{ validate_container_name }}"
+              - rm
+              - -f
+              - "{{ validate_container_script }}"
+          become: true
+          become_user: agentweboc
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _validate_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _validate_uid }}/bus"
+          changed_when: false
+          failed_when: false
+
+        - name: Supprimer le script temporaire sur hetzner001
+          ansible.builtin.file:
+            path: "{{ validate_remote_script }}"
+            state: absent
+          become: true
+          become_user: agentweboc
+          changed_when: false
+          failed_when: false
+
+    - name: Parser les résultats JSON des fournisseurs ZDR
+      ansible.builtin.set_fact:
+        _validate_parsed: >-
+          {{
+            _validate_parsed | default([])
+            + [
+              (
+                item.stdout | from_json
+                if (item.stdout | default('') | trim | length) > 0
+                else {
+                  'provider': item.item.item.name,
+                  'status': 'KO',
+                  'error': (item.stderr | default('Sortie vide') | trim)[:240]
+                }
+              )
+            ]
+          }}
+      loop: "{{ _validate_results.results }}"
+      loop_control:
+        label: "{{ item.item.item.name }}"
+
+    - name: Générer le rapport local de validation ZDR
+      ansible.builtin.template:
+        src: templates/validate_zdr_providers-ai.md.j2
+        dest: "{{ validate_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false

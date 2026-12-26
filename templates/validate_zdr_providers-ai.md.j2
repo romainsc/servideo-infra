@@ -1,0 +1,35 @@
+# Validation des 6 fournisseurs d'inférence ZDR — `agentweboc` (`{{ inventory_hostname }}`)
+
+## Synthèse
+
+| Fournisseur | Statut | Modèle testé | Latence | Contrôles ZDR | Détail |
+|---|---|---|---:|---|---|
+{% for entry in _validate_parsed | default([]) %}
+{% set _zdr = (entry.zdr_checks | default([])) | join(' ; ') %}
+{% set _detail = (entry.error | default('')) if (entry.error | default('')) else (entry.reason if (entry.reason is defined and entry.reason) else (entry.response_excerpt | default(''))) %}
+{% if (entry.served_by_provider | default('')) %}
+{% set _detail = ('provider=' ~ entry.served_by_provider ~ ' | ' ~ _detail) %}
+{% endif %}
+| `{{ entry.provider }}` | **{{ entry.status }}** | `{{ entry.model_used | default('-') }}` | {{ (entry.latency_ms ~ ' ms') if (entry.latency_ms is defined and entry.latency_ms is not none) else '-' }} | {{ _zdr if (_zdr | length) > 0 else '-' }} | {{ _detail | replace('|', '/') }} |
+{% endfor %}
+
+## `openclaw config validate` (rc={{ _validate_config_result.rc | default('N/A') }})
+
+```text
+{{ _validate_config_result.stdout | default('') }}
+{% if (_validate_config_result.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ _validate_config_result.stderr }}
+{% endif %}
+```
+
+## Détails JSON par fournisseur (sans secret)
+
+{% for entry in _validate_parsed | default([]) %}
+### `{{ entry.provider }}`
+
+```json
+{{ entry | to_nice_json }}
+```
+
+{% endfor %}

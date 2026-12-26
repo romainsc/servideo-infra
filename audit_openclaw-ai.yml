@@ -45,8 +45,11 @@
               'gateway_token_set': bool(cfg.get('gateway', {}).get('auth', {}).get('token')),
               'mcp_servers': list(cfg.get('mcp', {}).get('servers', {}).keys()),
               'model_primary': cfg.get('agents', {}).get('defaults', {}).get('model', {}).get('primary'),
+              'model_fallbacks': cfg.get('agents', {}).get('defaults', {}).get('model', {}).get('fallbacks', []),
+              'model_providers': list(cfg.get('models', {}).get('providers', {}).keys()),
               'env_var_keys': list(cfg.get('env', {}).get('vars', {}).keys())
-            }, indent=2))"
+            }, indent=2))" &&
+            podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw config validate 2>&1 || true
         - name: "gateway_and_searxng_http"
           cmd: >-
             podman exec servideo-agent-internet-only-openclaw-agent sh -c '
