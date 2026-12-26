@@ -91,6 +91,8 @@
           cmd: >-
             echo "=== agent logs ===" &&
             podman logs --tail 30 servideo-agent-internet-only-openclaw-agent 2>&1 &&
+            echo "=== mcp log grep ===" &&
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'grep -i "mcp\|searxng\|rhokp" /home/agent/.openclaw/logs/*.log 2>/dev/null | tail -n 30 || true' &&
             echo "=== sandbox logs ===" &&
             podman logs --tail 20 servideo-agent-internet-only-openclaw-sandbox 2>&1 || true
       loop_control:
