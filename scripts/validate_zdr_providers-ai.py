@@ -30,6 +30,7 @@ EXCLUDED_TOKENS = (
     "parse",
     "ocr",
     "safety",
+    "asr-",
 )
 
 N1_3_MARKERS = (
