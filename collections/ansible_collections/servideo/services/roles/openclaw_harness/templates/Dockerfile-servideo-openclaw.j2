@@ -79,7 +79,6 @@ RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
       '        cfg.setdefault("mcp", {})["servers"] = servers' \
       '    dst_dir = home / ".openclaw"' \
       '    dst_dir.mkdir(parents=True, exist_ok=True)' \
-      '    os.chmod(dst_dir, 0o700)' \
       '    atomic_write(dst_dir / "openclaw.json", (json.dumps(cfg, indent=2) + "\n").encode("utf-8"), 0o600)' \
       '' \
       'def main() -> None:' \
