@@ -24,7 +24,14 @@ openclaw_openrouter_zdr_params:
   zdr: true
   data_collection: "deny"
 
-# Catalogue des fournisseurs OpenAI-completions (schéma Zod OpenClaw strict)
+# Modèles N1–3 ZDR exposés via le provider natif OpenRouter (params.provider appliqués)
+openclaw_openrouter_n1_3_models:
+  - "openrouter/allenai/olmo-3.1-32b-instruct"
+  - "openrouter/nvidia/nemotron-3.5-lightning"
+  - "openrouter/nvidia/nemotron-3.5-super-vl-120b-a12b"
+  - "openrouter/nvidia/nemotron-3-ultra-550b-a55b"
+
+# Catalogue des fournisseurs OpenAI-completions (schéma Zod OpenClaw strict — allowlist N1–3)
 openclaw_providers_catalog:
   baseten:
     base_url: "https://inference.baseten.co/v1"
@@ -49,6 +56,16 @@ openclaw_providers_catalog:
         name: "OLMo 3.1 32B Instruct (DeepInfra N1 ZDR)"
       - id: "ibm-granite/granite-4.2-3b"
         name: "Granite 4.2 3B (DeepInfra ZDR)"
+      - id: "ibm-granite/granite-4.2-8b"
+        name: "Granite 4.2 8B (DeepInfra ZDR)"
+      - id: "ibm-granite/granite-4.2-30b"
+        name: "Granite 4.2 30B (DeepInfra ZDR)"
+      - id: "nvidia/nemotron-3.5-lightning"
+        name: "Nemotron 3.5 Lightning (DeepInfra ZDR)"
+      - id: "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        name: "Nemotron 3.5 Super VL 120B (DeepInfra ZDR)"
+      - id: "nvidia/nemotron-3-ultra-550b-a55b"
+        name: "Nemotron 3 Ultra 550B (DeepInfra ZDR)"
   fireworks:
     base_url: "https://api.fireworks.ai/inference/v1"
     env_var: "FIREWORKS_API_KEY"
@@ -56,6 +73,8 @@ openclaw_providers_catalog:
     models:
       - id: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
         name: "Nemotron 3.5 Lightning (Fireworks ZDR)"
+      - id: "accounts/fireworks/models/nemotron-3-ultra-550b-a55b"
+        name: "Nemotron 3 Ultra 550B (Fireworks ZDR)"
 
 # Extensions optionnelles par instance (fusionnées avec agent_base)
 openclaw_extra_persistent_dirs: []

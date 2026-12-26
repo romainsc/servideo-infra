@@ -23,6 +23,21 @@
 {% endif %}
 ```
 
+## Modèles N1–3 découverts par fournisseur
+
+{% for entry in _validate_parsed | default([]) %}
+### `{{ entry.provider }}` ({{ (entry.models_n1_3_discovered | default([])) | length }})
+
+{% if (entry.models_n1_3_discovered | default([])) | length > 0 %}
+{% for mid in entry.models_n1_3_discovered %}
+- `{{ mid }}`
+{% endfor %}
+{% else %}
+- *(aucun modèle N1–3 découvert)*
+{% endif %}
+
+{% endfor %}
+
 ## Détails JSON par fournisseur (sans secret)
 
 {% for entry in _validate_parsed | default([]) %}

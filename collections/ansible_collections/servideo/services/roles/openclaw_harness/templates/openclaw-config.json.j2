@@ -67,10 +67,11 @@
 {%   endif %}
 {%   set _ = _cfg['agents']['defaults'].update({'model': _model_cfg}) %}
 {% endif %}
-{% set _all_models = ([_model] if (_model | length) > 0 else []) + _fallbacks %}
+{% set _or_defaults = (openclaw_openrouter_n1_3_models | default([])) if ((_or_key | length) > 0) else [] %}
+{% set _all_models = _or_defaults + ([_model] if (_model | length) > 0 else []) + _fallbacks %}
 {% set _models_overrides = {} %}
 {% for _m in _all_models %}
-{%   if (_m is string) and _m.startswith('openrouter/') %}
+{%   if (_m is string) and _m.startswith('openrouter/') and (_m not in _models_overrides) %}
 {%     set _ = _models_overrides.update({_m: {'params': {'provider': _or_zdr} } }) %}
 {%   endif %}
 {% endfor %}

@@ -23,15 +23,26 @@ EXCLUDED_TOKENS = (
     "nemotron-3-super",
     "nemotron-3-nano",
     "nemotron-3.5-bolt",
+    "content-safety",
+    "guard",
+    "embed",
+    "rerank",
+    "parse",
+    "ocr",
+    "safety",
 )
 
 N1_3_MARKERS = (
-    "nemotron-3.5-super",
-    "nemotron-3.5-lightning",
+    "nemotron-3.5",
+    "nemotron-3p5",
     "nemotron-lightning-3p5",
     "nemotron-3-ultra",
+    "nemotron-ultra-3",
     "olmo-3.1",
     "granite-4",
+    "k2-horizon",
+    "k2-v2",
+    "kolibri-1",
 )
 
 OPENAI_COMPAT_PROVIDERS = {
@@ -244,8 +255,8 @@ def validate_openai_compatible(
         res["error"] = extract_error(m_code, m_json, _m_raw)
         return res
 
-    discovered = [mid for mid in available_ids if is_n1_3(mid)]
-    res["models_n1_3_discovered"] = discovered[:5]
+    discovered = sorted(mid for mid in available_ids if is_n1_3(mid))
+    res["models_n1_3_discovered"] = discovered
 
     chosen_model = ""
     if override_model:
@@ -404,7 +415,7 @@ def validate_watsonx(
                 mid = item["model_id"]
                 if mid.lower().startswith("ibm/granite-4") and not is_excluded(mid):
                     granite_ids.append(mid)
-    res["models_n1_3_discovered"] = granite_ids[:5]
+    res["models_n1_3_discovered"] = sorted(granite_ids)
 
     chosen_model = ""
     if override_model:
