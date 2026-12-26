@@ -5,13 +5,27 @@
     service_name: "{{ service_systemd_name }}"
     service_state: "present"
     agent_vpn_enabled: false
+    openclaw_sandbox_ssh_enabled: true
+    openclaw_model: "{{ vault_openclaw_model | default('baseten/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B') }}"
+    openclaw_model_fallbacks: >-
+      {{
+        vault_openclaw_model_fallbacks
+        | default([
+          'nebius/nvidia/Nemotron-3.5-Super-VL',
+          'openrouter/nvidia/nemotron-3.5-super-vl',
+          'deepinfra/nvidia/NVIDIA-Nemotron-3.5-Super-VL'
+        ])
+      }}
+    openclaw_subagent_model: "{{ vault_openclaw_subagent_model | default('fireworks/accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b') }}"
     _agentweboc_ssh_key_candidate: "~/.ssh/id_ecdsa_fips_agentweboc"
     agent_profile_rules_content: |
       # Profil d'instance : `internet-only` OpenClaw (`agentweboc`)
 
       - Cette instance (harnais OpenClaw) dispose d'une sortie Internet directe uniquement (aucun VPN, aucun accès LAN interne ni secret d'infrastructure).
       - Pour toute recherche ou veille web, privilégier l'outil MCP `searxng` (instance mutualisée `10.254.0.1:18081/mcp`).
-      - Capacités actives : génération documentaire PDF/EPUB (`pandoc` + `xelatex`), diagrammes (`mmdc`/`graphviz`), contribution Git/GitHub (`gh`).
+      - Trois serveurs MCP RHOKP 1.0 mutualisés (`10.254.0.1:18080`) sont disponibles (`rhokp`, `rhokp-security`, `rhokp-product`) : consulter le skill `redhat-rhokp-docs` pour toute question Red Hat (usage interne EULA strict, zéro republication publique).
+      - Stratégie modèles N1–3 ZDR : orchestrateur principal `Super VL 120B` (`baseten` → `nebius` EU → `openrouter` → `deepinfra`), sous-agents rapides/éco (`sessions_spawn`) sur `Nemotron 3.5 Lightning` (`fireworks` → `deepinfra` → `openrouter`, idéal pour résumer des pages web non fiables), escalade raisonnement lourd sur `Nemotron 3 Ultra 550B`.
+      - Exécution isolée (`S1`) : toutes les commandes shell et outils (`pandoc`, `xelatex`, `mmdc`, `graphviz`, `git`, `gh`) s'exécutent dans le sidecar `sandbox` sans secrets (`workspaces` uniquement).
       - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (`docs/reference-modeles-endpoints-zdr.md`, aucune fuite de données hors périmètre).
   pre_tasks:
     - name: Vérifier la présence optionnelle de la clé SSH FIPS de agentweboc
@@ -39,7 +53,36 @@
         mode: '0700'
       become: true
 
-    - name: Construire les variables d'environnement de agentweboc
+    - name: Cloisonner servideo-int0 (10.254.0.1) pour agentweboc aux seuls ports 18080, 18081 et 18789 (S3)
+      ansible.builtin.shell: |
+        set -eu
+        changed=0
+        if ! firewall-cmd --direct --query-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }} >/dev/null 2>&1; then
+          firewall-cmd --direct --add-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }}
+          changed=1
+        fi
+        if ! firewall-cmd --permanent --direct --query-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }} >/dev/null 2>&1; then
+          firewall-cmd --permanent --direct --add-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }}
+          changed=1
+        fi
+        if [ "$changed" -eq 1 ]; then echo "CHANGED"; fi
+      loop:
+        - prio: 0
+          label: "int0_established"
+          rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+        - prio: 1
+          label: "int0_allow_18080_18081_18789"
+          rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -p tcp -m multiport --dports 18080,18081,18789 -j ACCEPT"
+        - prio: 2
+          label: "int0_reject_others"
+          rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -j REJECT"
+      loop_control:
+        label: "{{ item.label }}"
+      become: true
+      register: _agentweboc_fw_rules
+      changed_when: "'CHANGED' in _agentweboc_fw_rules.stdout"
+
+    - name: Construire les variables d'environnement et les serveurs MCP RHOKP de agentweboc
       ansible.builtin.set_fact:
         _agentweboc_env_vars: >-
           {{
@@ -47,10 +90,20 @@
             if (vault_agentweboc_gh_token | default('') | length) > 0
             else {}
           }}
+        _agentweboc_mcp_servers:
+          - name: "rhokp"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp"
+          - name: "rhokp-security"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp/security"
+          - name: "rhokp-product"
+            transport: "streamable_http"
+            url: "http://10.254.0.1:18080/mcp/product"
       no_log: true
   roles:
     - role: servideo.services.openclaw_harness
       vars:
         agent_ssh_private_key_file: "{{ _agentweboc_ssh_key_candidate if (_agentweboc_ssh_stat.stat.exists | default(false)) else '' }}"
         agent_env_vars: "{{ _agentweboc_env_vars }}"
-        agent_mcp_servers: []
+        agent_mcp_servers: "{{ _agentweboc_mcp_servers }}"

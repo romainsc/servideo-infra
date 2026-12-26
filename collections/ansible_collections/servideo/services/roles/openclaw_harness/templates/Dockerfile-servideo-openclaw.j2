@@ -24,6 +24,7 @@ RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
       '#!/usr/bin/env python3' \
       'import json' \
       'import os' \
+      'import shutil' \
       'from pathlib import Path' \
       '' \
       'def atomic_write(path: Path, data: bytes, mode: int) -> None:' \
@@ -43,9 +44,12 @@ RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
       '    chunks = [p.read_text(encoding="utf-8").strip() for p in md_files]' \
       '    merged = ("\n\n---\n\n".join(c for c in chunks if c) + "\n").encode("utf-8")' \
       '    atomic_write(home / ".openclaw" / "AGENTS.md", merged, 0o644)' \
-      '    ws_agents = home / "workspaces" / "AGENTS.md"' \
-      '    if not ws_agents.exists():' \
-      '        atomic_write(ws_agents, merged, 0o644)' \
+      '    atomic_write(home / ".openclaw" / "workspace" / "AGENTS.md", merged, 0o644)' \
+      '    ws_dir = home / "workspaces"' \
+      '    if ws_dir.is_dir() and os.access(ws_dir, os.W_OK):' \
+      '        ws_agents = ws_dir / "AGENTS.md"' \
+      '        if not ws_agents.exists():' \
+      '            atomic_write(ws_agents, merged, 0o644)' \
       '' \
       'def load_mcp_servers(home: Path) -> dict:' \
       '    src = home / ".secrets" / "config" / "mcp-catalog.json"' \
@@ -79,12 +83,31 @@ RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
       '        cfg.setdefault("mcp", {})["servers"] = servers' \
       '    dst_dir = home / ".openclaw"' \
       '    dst_dir.mkdir(parents=True, exist_ok=True)' \
+      '    for sub in ("logs", "workspace"):' \
+      '        sub_dir = dst_dir / sub' \
+      '        sub_dir.mkdir(parents=True, exist_ok=True)' \
+      '        os.chmod(sub_dir, 0o750)' \
       '    atomic_write(dst_dir / "openclaw.json", (json.dumps(cfg, indent=2) + "\n").encode("utf-8"), 0o600)' \
+      '' \
+      'def project_sandbox_ssh(home: Path) -> None:' \
+      '    src_dir = home / ".secrets" / "sandbox-client"' \
+      '    if not src_dir.is_dir():' \
+      '        return' \
+      '    dst_dir = home / ".ssh-sandbox"' \
+      '    dst_dir.mkdir(parents=True, exist_ok=True)' \
+      '    os.chmod(dst_dir, 0o700)' \
+      '    for name, mode in (("id_ecdsa_sandbox", 0o600), ("known_hosts", 0o644)):' \
+      '        src = src_dir / name' \
+      '        if src.is_file():' \
+      '            dst = dst_dir / name' \
+      '            shutil.copyfile(src, dst)' \
+      '            os.chmod(dst, mode)' \
       '' \
       'def main() -> None:' \
       '    home = Path(os.environ.get("HOME", "/home/{{ agent_container_user | default("agent") }}"))' \
       '    project_rules(home)' \
       '    project_config(home)' \
+      '    project_sandbox_ssh(home)' \
       '' \
       'if __name__ == "__main__":' \
       '    main()' \
@@ -99,9 +122,10 @@ RUN printf '%s\n' \
       > /etc/servideo/entrypoint.d/50-openclaw.sh && \
     chmod 0755 /etc/servideo/entrypoint.d/50-openclaw.sh
 
-# 4. Répertoire persistant ~/.openclaw
-RUN mkdir -p /home/{{ agent_container_user | default('agent') }}/.openclaw && \
+# 4. Répertoire persistant ~/.openclaw et permissions $HOME durcies (S5 : corrige le warning log OpenClaw)
+RUN mkdir -p /home/{{ agent_container_user | default('agent') }}/.openclaw/logs /home/{{ agent_container_user | default('agent') }}/.openclaw/workspace && \
     chown -R {{ agent_container_uid | default(1001) }}:0 /home/{{ agent_container_user | default('agent') }}/.openclaw && \
+    chmod 0750 /home/{{ agent_container_user | default('agent') }} /home/{{ agent_container_user | default('agent') }}/.openclaw/logs /home/{{ agent_container_user | default('agent') }}/.openclaw/workspace && \
     chmod -R g=u /home/{{ agent_container_user | default('agent') }}/.openclaw
 
 WORKDIR /home/{{ agent_container_user | default('agent') }}/workspaces

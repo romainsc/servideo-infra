@@ -1,10 +1,18 @@
+{% set _user = (agent_container_user | default('agent')) %}
 {% set _provider = (openclaw_provider | default('') | trim | lower) %}
 {% set _api_key = (openclaw_api_key | default('') | trim) %}
 {% set _model = (openclaw_model | default('') | trim) %}
 {% set _fallbacks = (openclaw_model_fallbacks | default([])) %}
+{% set _subagent_model = (openclaw_subagent_model | default('') | trim) %}
+{% set _sandbox_enabled = (openclaw_sandbox_ssh_enabled | default(false) | bool) %}
+{% set _sandbox_port = (openclaw_sandbox_ssh_port | default(2222) | int) %}
+{% set _allow_bundled = (openclaw_skills_allow_bundled | default([])) %}
+{% set _allow_archives = (openclaw_skills_allow_uploaded_archives | default(false) | bool) %}
+{% set _custom_skills = (openclaw_custom_skills_enabled | default(false) | bool) %}
 {% set _or_zdr = (openclaw_openrouter_zdr_params | default({'zdr': true, 'data_collection': 'deny'})) %}
 {% set _env_vars = {} %}
 {% set _providers_cfg = {} %}
+{% set _active_providers = [] %}
 {% set _catalog = (openclaw_providers_catalog | default({})) %}
 {% for _name, _spec in _catalog.items() %}
 {%   set _k = (_spec.api_key | default('') | trim) %}
@@ -13,6 +21,7 @@
 {%   endif %}
 {%   if (_k | length) > 0 %}
 {%     set _ = _env_vars.update({_spec.env_var: _k}) %}
+{%     set _ = _active_providers.append(_name) %}
 {%     if (_spec.models | default([]) | length) > 0 %}
 {%       set _ = _providers_cfg.update({
            _name: {
@@ -31,11 +40,13 @@
 {% endif %}
 {% if (_or_key | length) > 0 %}
 {%   set _ = _env_vars.update({'OPENROUTER_API_KEY': _or_key}) %}
+{%   set _ = _active_providers.append('openrouter') %}
 {% endif %}
+{% set _ws_path = ('/home/' ~ _user ~ '/.openclaw/workspace') if _sandbox_enabled else ('/home/' ~ _user ~ '/workspaces') %}
 {% set _cfg = {
   'agents': {
     'defaults': {
-      'workspace': '/home/' ~ (agent_container_user | default('agent')) ~ '/workspaces'
+      'workspace': _ws_path
     }
   },
   'gateway': {
@@ -57,18 +68,47 @@
 {% if (_providers_cfg | length) > 0 %}
 {%   set _ = _cfg.update({'models': {'mode': 'merge', 'providers': _providers_cfg} }) %}
 {% endif %}
-{% if (_model | length) > 0 or (_fallbacks | length) > 0 %}
+{% set _primary_valid = (_model | length) > 0 and ('/' in _model) and (_model.split('/')[0] in _active_providers) %}
+{% set _valid_fallbacks = [] %}
+{% for _fb in _fallbacks %}
+{%   if (_fb is string) and ('/' in _fb) and (_fb.split('/')[0] in _active_providers) and (_fb not in _valid_fallbacks) %}
+{%     set _ = _valid_fallbacks.append(_fb) %}
+{%   endif %}
+{% endfor %}
+{% if _primary_valid or (_valid_fallbacks | length) > 0 %}
 {%   set _model_cfg = {} %}
-{%   if (_model | length) > 0 %}
+{%   if _primary_valid %}
 {%     set _ = _model_cfg.update({'primary': _model}) %}
 {%   endif %}
-{%   if (_fallbacks | length) > 0 %}
-{%     set _ = _model_cfg.update({'fallbacks': _fallbacks}) %}
+{%   if (_valid_fallbacks | length) > 0 %}
+{%     set _ = _model_cfg.update({'fallbacks': _valid_fallbacks}) %}
 {%   endif %}
 {%   set _ = _cfg['agents']['defaults'].update({'model': _model_cfg}) %}
 {% endif %}
+{% set _subagent_valid = (_subagent_model | length) > 0 and ('/' in _subagent_model) and (_subagent_model.split('/')[0] in _active_providers) %}
+{% if _subagent_valid %}
+{%   set _ = _cfg['agents']['defaults'].update({'subagents': {'model': _subagent_model} }) %}
+{% endif %}
+{% if _sandbox_enabled %}
+{%   set _ = _cfg['agents']['defaults'].update({
+       'sandbox': {
+         'mode': 'all',
+         'backend': 'ssh',
+         'scope': 'agent',
+         'workspaceAccess': 'rw',
+         'ssh': {
+           'target': _user ~ '@127.0.0.1:' ~ _sandbox_port,
+           'workspaceRoot': '/home/' ~ _user ~ '/workspaces',
+           'strictHostKeyChecking': true,
+           'updateHostKeys': false,
+           'identityFile': '/home/' ~ _user ~ '/.ssh-sandbox/id_ecdsa_sandbox',
+           'knownHostsFile': '/home/' ~ _user ~ '/.ssh-sandbox/known_hosts'
+         }
+       }
+     }) %}
+{% endif %}
 {% set _or_defaults = (openclaw_openrouter_n1_3_models | default([])) if ((_or_key | length) > 0) else [] %}
-{% set _all_models = _or_defaults + ([_model] if (_model | length) > 0 else []) + _fallbacks %}
+{% set _all_models = _or_defaults + ([_model] if _primary_valid else []) + _valid_fallbacks + ([_subagent_model] if _subagent_valid else []) %}
 {% set _models_overrides = {} %}
 {% for _pname, _pspec in _providers_cfg.items() %}
 {%   for _pm in (_pspec.models | default([])) %}
@@ -87,5 +127,15 @@
 {% endfor %}
 {% if (_models_overrides | length) > 0 %}
 {%   set _ = _cfg['agents']['defaults'].update({'models': _models_overrides}) %}
+{% endif %}
+{% if _custom_skills or (_allow_bundled | length) > 0 or (not _allow_archives) %}
+{%   set _skills_cfg = {'install': {'allowUploadedArchives': _allow_archives} } %}
+{%   if _custom_skills %}
+{%     set _ = _skills_cfg.update({'load': {'extraDirs': ['/home/' ~ _user ~ '/.servideo-skills']} }) %}
+{%   endif %}
+{%   if (_allow_bundled | length) > 0 %}
+{%     set _ = _skills_cfg.update({'allowBundled': _allow_bundled}) %}
+{%   endif %}
+{%   set _ = _cfg.update({'skills': _skills_cfg}) %}
 {% endif %}
 {{ _cfg | to_nice_json }}

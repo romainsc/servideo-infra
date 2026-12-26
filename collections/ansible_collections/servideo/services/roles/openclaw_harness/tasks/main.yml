@@ -1,7 +1,9 @@
 ---
-# Adaptateur de harnais OpenClaw (Couche 2 — E6.01).
-# Prépare le token gateway sur le contrôleur, la configuration openclaw.json
-# (avec garde-fous ZDR) et délègue le socle commun à servideo.services.agent_base.
+# Adaptateur de harnais OpenClaw (Couche 2 — E6.01 / E6.07).
+# Prépare le token gateway et les clés SSH sandbox sur le contrôleur,
+# la configuration openclaw.json (multi-provider ZDR, orchestrateur/sous-agents,
+# sandbox SSH, gouvernance skills Mode B), les skills maison Servidéo,
+# puis délègue le socle commun à servideo.services.agent_base.
 
 - name: Générer le token gateway OpenClaw sur le contrôleur s'il est absent et non fourni par Vault
   ansible.builtin.shell: |
@@ -13,6 +15,27 @@
   when:
     - (service_state | default('present')) == 'present'
     - (vault_openclaw_gateway_token | default('') | length) == 0
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Générer les clés SSH FIPS ECDSA P-384 de la sandbox interne OpenClaw sur le contrôleur
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    ssh-keygen -q -t ecdsa -b 384 -C "{{ service_user }}-sandbox-{{ item.role }}" -f "{{ item.path }}" -N ""
+  args:
+    creates: "{{ item.path }}"
+  loop:
+    - role: "client"
+      path: "{{ openclaw_sandbox_client_key_file }}"
+    - role: "host"
+      path: "{{ openclaw_sandbox_host_key_file }}"
+  loop_control:
+    label: "{{ item.role }}"
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_sandbox_ssh_enabled | default(false) | bool
   delegate_to: localhost
   become: false
   no_log: true
@@ -29,9 +52,46 @@
       {{
         (
           ['workspaces', 'openclaw']
+          + (['skills'] if (openclaw_custom_skills_enabled | default(false) | bool) else [])
           + (agent_persistent_dirs | default([]))
           + (openclaw_extra_persistent_dirs | default([]))
         ) | unique
+      }}
+    _openclaw_secret_dirs: >-
+      {{
+        (
+          ['secrets/sandbox-client', 'secrets/sandbox-server']
+          if (openclaw_sandbox_ssh_enabled | default(false) | bool)
+          else []
+        )
+        + (agent_secret_dirs | default([]))
+      }}
+    _openclaw_sandbox_secret_files: >-
+      {{
+        [
+          {
+            'dest': 'secrets/sandbox-client/id_ecdsa_sandbox',
+            'content': lookup('file', openclaw_sandbox_client_key_file, rstrip=False),
+            'mode': '0640'
+          },
+          {
+            'dest': 'secrets/sandbox-client/known_hosts',
+            'content': '[127.0.0.1]:' ~ (openclaw_sandbox_ssh_port | int) ~ ' ' ~ (lookup('file', openclaw_sandbox_host_key_file ~ '.pub') | trim) ~ '\n',
+            'mode': '0644'
+          },
+          {
+            'dest': 'secrets/sandbox-server/ssh_host_ecdsa_key',
+            'content': lookup('file', openclaw_sandbox_host_key_file, rstrip=False),
+            'mode': '0600'
+          },
+          {
+            'dest': 'secrets/sandbox-server/authorized_keys',
+            'content': (lookup('file', openclaw_sandbox_client_key_file ~ '.pub') | trim) ~ '\n',
+            'mode': '0644'
+          }
+        ]
+        if (openclaw_sandbox_ssh_enabled | default(false) | bool)
+        else []
       }}
   when: (service_state | default('present')) == 'present'
   no_log: true
@@ -55,6 +115,31 @@
   when: (service_state | default('present')) == 'present'
   no_log: true
 
+- name: Assurer l'existence préalable du compte système pour les skills maison OpenClaw
+  ansible.builtin.user:
+    name: "{{ service_user }}"
+    comment: "{{ service_systemd_name }} system account"
+    system: true
+    state: present
+  become: true
+  register: _openclaw_user_data
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_custom_skills_enabled | default(false) | bool
+
+- name: Déployer les skills maison Servidéo dans ~/skills (montés en ro dans le gateway)
+  ansible.builtin.copy:
+    src: "skills/"
+    dest: "{{ _openclaw_user_data.home }}/skills/"
+    directory_mode: '0750'
+    mode: '0644'
+  become: true
+  become_user: "{{ service_user }}"
+  register: _openclaw_custom_skills_copy
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_custom_skills_enabled | default(false) | bool
+
 - name: Préparer les fichiers secrets de configuration openclaw
   ansible.builtin.set_fact:
     _openclaw_secret_files: >-
@@ -66,6 +151,7 @@
             'mode': '0640'
           }
         ]
+        + (_openclaw_sandbox_secret_files | default([]))
         + (agent_secret_files | default([]))
         + (openclaw_extra_secret_files | default([]))
       }}
@@ -76,9 +162,14 @@
   ansible.builtin.import_role:
     name: servideo.services.agent_base
   vars:
-    agent_harness_images_to_build:
-      - "servideo-openclaw"
+    agent_harness_images_to_build: >-
+      {{
+        ['servideo-openclaw']
+        + (['servideo-openclaw-sandbox'] if (openclaw_sandbox_ssh_enabled | default(false) | bool) else [])
+      }}
     agent_persistent_dirs: "{{ _openclaw_persistent_dirs | default(['workspaces', 'openclaw']) }}"
     agent_persistent_dir_modes:
       openclaw: "1770"
+      skills: "0750"
+    agent_secret_dirs: "{{ _openclaw_secret_dirs | default([]) }}"
     agent_secret_files: "{{ _openclaw_secret_files | default([]) }}"

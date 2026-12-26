@@ -1,8 +1,8 @@
 ---
-# Audit 100 % lecture seule E6.01 / E6.02 : pod openclaw PoC (agentweboc).
+# Audit 100 % lecture seule E6.01 / E6.02 / E6.07 : pod openclaw agentweboc (MVP 1).
 # Aucune modification système ; aucun secret affiché ni écrit dans le rapport.
 
-- name: Audit lecture seule openclaw PoC agentweboc (E6.01 / E6.02)
+- name: Audit lecture seule openclaw agentweboc (E6.01 / E6.02 / E6.07)
   hosts: hetzners
   gather_facts: false
   become: true
@@ -46,19 +46,49 @@
               'mcp_servers': list(cfg.get('mcp', {}).get('servers', {}).keys()),
               'model_primary': cfg.get('agents', {}).get('defaults', {}).get('model', {}).get('primary'),
               'model_fallbacks': cfg.get('agents', {}).get('defaults', {}).get('model', {}).get('fallbacks', []),
+              'subagents': cfg.get('agents', {}).get('defaults', {}).get('subagents', {}),
+              'sandbox': cfg.get('agents', {}).get('defaults', {}).get('sandbox', {}),
+              'skills': cfg.get('skills', {}),
               'model_providers': list(cfg.get('models', {}).get('providers', {}).keys()),
               'env_var_keys': list(cfg.get('env', {}).get('vars', {}).keys())
             }, indent=2))" &&
             podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw config validate 2>&1 || true
-        - name: "gateway_and_searxng_http"
+        - name: "openclaw_skills_inventory"
+          cmd: >-
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c
+            'echo "=== skills list ===" && openclaw skills list 2>&1;
+             echo "=== skills list --eligible ===" && openclaw skills list --eligible 2>&1' || true
+        - name: "selinux_and_logs"
+          cmd: >-
+            echo "=== process labels ===" &&
+            podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}'
+            servideo-agent-internet-only-openclaw-agent servideo-agent-internet-only-openclaw-sandbox 2>&1 &&
+            echo "=== gateway home and logs ===" &&
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c
+            'ls -ld /home/agent /home/agent/.openclaw /home/agent/.openclaw/logs && ls -la /home/agent/.openclaw/logs' 2>&1 || true
+        - name: "sandbox_ssh_and_isolation"
+          cmd: >-
+            podman exec servideo-agent-internet-only-openclaw-agent ssh
+            -i /home/agent/.ssh-sandbox/id_ecdsa_sandbox
+            -o UserKnownHostsFile=/home/agent/.ssh-sandbox/known_hosts
+            -o StrictHostKeyChecking=yes
+            -o BatchMode=yes
+            -p 2222 agent@127.0.0.1
+            'id && which pandoc xelatex mmdc gh git && test -w /home/agent/workspaces && echo "workspaces_rw=OK" && test ! -e /home/agent/.openclaw/openclaw.json && test ! -e /home/agent/.secrets/config && echo "S1_isolation=OK"' 2>&1 || true
+        - name: "gateway_rhokp_and_searxng_http"
           cmd: >-
             podman exec servideo-agent-internet-only-openclaw-agent sh -c '
-            gw_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://127.0.0.1:18789/");
-            echo "gateway_loopback_http=${gw_code}";
-            int_code=$(curl -sS -o /dev/null -w "%{http_code}" "http://10.254.0.1:18789/");
-            echo "gateway_int0_http=${int_code}"'
+            echo "gateway_loopback_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://127.0.0.1:18789/" || echo ERR)";
+            echo "gateway_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18789/" || echo ERR)";
+            echo "rhokp_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18080/mcp" || echo ERR)";
+            echo "searxng_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18081/mcp" || echo ERR)";
+            echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "agent_logs"
-          cmd: "podman logs --tail 40 servideo-agent-internet-only-openclaw-agent 2>&1"
+          cmd: >-
+            echo "=== agent logs ===" &&
+            podman logs --tail 30 servideo-agent-internet-only-openclaw-agent 2>&1 &&
+            echo "=== sandbox logs ===" &&
+            podman logs --tail 20 servideo-agent-internet-only-openclaw-sandbox 2>&1 || true
       loop_control:
         label: "{{ item.name }}"
       become: true
@@ -68,7 +98,7 @@
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uid }}/bus"
       changed_when: false
       failed_when: false
-      async: 30
+      async: 45
       poll: 0
       register: _audit_jobs
 
@@ -82,7 +112,7 @@
       become_user: agentweboc
       register: _audit_results
       until: _audit_results.finished
-      retries: 15
+      retries: 25
       delay: 2
       failed_when: false
 

@@ -11,6 +11,18 @@ openclaw_provider: "{{ vault_openclaw_provider | default('') }}"
 openclaw_api_key: "{{ vault_openclaw_api_key | default('') }}"
 openclaw_model: "{{ vault_openclaw_model | default('') }}"
 openclaw_model_fallbacks: "{{ vault_openclaw_model_fallbacks | default([]) }}"
+openclaw_subagent_model: "{{ vault_openclaw_subagent_model | default('') }}"
+
+# Isolation exécution S1 (sidecar sandbox SSH sans secrets)
+openclaw_sandbox_ssh_enabled: false
+openclaw_sandbox_ssh_port: 2222
+openclaw_sandbox_client_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-client-key"
+openclaw_sandbox_host_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-host-key"
+
+# Gouvernance skills Mode B (mixte — allowBundled vide avant inventaire réel)
+openclaw_skills_allow_bundled: []
+openclaw_skills_allow_uploaded_archives: false
+openclaw_custom_skills_enabled: true
 
 # Clés API par fournisseur (multi-provider ZDR)
 openclaw_baseten_api_key: "{{ vault_baseten_api_key | default('') }}"

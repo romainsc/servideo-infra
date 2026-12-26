@@ -1,0 +1,104 @@
+FROM localhost/servideo-agent-base:latest
+
+USER root
+
+# 1. Serveur OpenSSH pour la sandbox d'exécution isolée sans secrets (S1)
+RUN dnf --disableplugin=subscription-manager install -y --setopt=install_weak_deps=False \
+      openssh-server && \
+    dnf clean all && \
+    rm -rf /var/cache/dnf && \
+    usermod -p '*' {{ agent_container_user | default('agent') }} && \
+    mkdir -p /run/sshd /var/empty/sshd && \
+    chmod 0755 /run/sshd /var/empty/sshd && \
+    chmod 0750 /home/{{ agent_container_user | default('agent') }}
+
+# 2. Configuration sshd durcie (écoute loopback uniquement, FIPS/PQC, StrictModes yes)
+RUN printf '%s\n' \
+      'Port {{ openclaw_sandbox_ssh_port | default(2222) }}' \
+      'ListenAddress 127.0.0.1' \
+      'PidFile /tmp/sshd-sandbox.pid' \
+      'UsePAM no' \
+      'StrictModes yes' \
+      'PermitRootLogin no' \
+      'PasswordAuthentication no' \
+      'KbdInteractiveAuthentication no' \
+      'PubkeyAuthentication yes' \
+      'AuthorizedKeysFile /etc/ssh/sandbox_authorized_keys' \
+      'AllowUsers {{ agent_container_user | default("agent") }}' \
+      'PermitUserEnvironment yes' \
+      'Subsystem sftp /usr/libexec/openssh/sftp-server' \
+      'HostKey /run/sshd/ssh_host_ecdsa_key' \
+      'KexAlgorithms ^mlkem1024nistp384-sha384,mlkem768nistp256-sha256' \
+      'HostKeyAlgorithms ecdsa-sha2-nistp384' \
+      'PubkeyAcceptedAlgorithms ecdsa-sha2-nistp384,ecdsa-sha2-nistp256,ecdsa-sha2-nistp521' \
+      'SetEnv PATH=/opt/TinyTeX/bin/x86_64-linux:/home/{{ agent_container_user | default("agent") }}/.local/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin PUPPETEER_CACHE_DIR=/opt/puppeteer PUPPETEER_CONFIG_PATH=/etc/servideo/puppeteer-config.json UV_TOOL_DIR=/opt/uv/tools' \
+      > /etc/ssh/sshd_sandbox_config && \
+    chmod 0644 /etc/ssh/sshd_sandbox_config
+
+# 3. Helper stdlib Python pour convertir agent.env (quoté shell) en ~/.ssh/environment
+RUN printf '%s\n' \
+      '#!/usr/bin/env python3' \
+      'import os, shlex, sys' \
+      'from pathlib import Path' \
+      'src = Path(sys.argv[1])' \
+      'dst = Path(sys.argv[2])' \
+      'lines = []' \
+      'for raw in src.read_text(encoding="utf-8").splitlines():' \
+      '    s = raw.strip()' \
+      '    if not s or s.startswith("#") or "=" not in s:' \
+      '        continue' \
+      '    k, v = s.split("=", 1)' \
+      '    k = k.strip()' \
+      '    parts = shlex.split(v)' \
+      '    val = parts[0] if parts else ""' \
+      '    lines.append(f"{k}={val}")' \
+      'dst.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")' \
+      'os.chmod(dst, 0o600)' \
+      > /usr/local/libexec/servideo/convert-env-for-ssh.py && \
+    chmod 0755 /usr/local/libexec/servideo/convert-env-for-ssh.py && \
+    /usr/bin/python3 -m py_compile /usr/local/libexec/servideo/convert-env-for-ssh.py
+
+# 4. Entrypoint sandbox : prépare les clés SSH loopback/Git et démarre sshd
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'set -eu' \
+      'AGENT_USER="{{ agent_container_user | default("agent") }}"' \
+      'AGENT_UID="{{ agent_container_uid | default(1001) }}"' \
+      'AGENT_HOME="/home/${AGENT_USER}"' \
+      'chmod 0750 "$AGENT_HOME"' \
+      'chown "${AGENT_UID}:0" "$AGENT_HOME"' \
+      'mkdir -p /run/sshd /var/empty/sshd' \
+      'chmod 0755 /run/sshd /var/empty/sshd' \
+      'cp -f "$AGENT_HOME/.sandbox-server/ssh_host_ecdsa_key" /run/sshd/ssh_host_ecdsa_key' \
+      'chown 0:0 /run/sshd/ssh_host_ecdsa_key' \
+      'chmod 0600 /run/sshd/ssh_host_ecdsa_key' \
+      'cp -f "$AGENT_HOME/.sandbox-server/authorized_keys" /etc/ssh/sandbox_authorized_keys' \
+      'chown 0:0 /etc/ssh/sandbox_authorized_keys' \
+      'chmod 0644 /etc/ssh/sandbox_authorized_keys' \
+      'mkdir -p "$AGENT_HOME/.ssh"' \
+      'chown "${AGENT_UID}:0" "$AGENT_HOME/.ssh"' \
+      'chmod 0700 "$AGENT_HOME/.ssh"' \
+      'if [ -d "$AGENT_HOME/.secrets/ssh" ]; then' \
+      '  for f in "$AGENT_HOME/.secrets/ssh/"*; do' \
+      '    [ -f "$f" ] || continue' \
+      '    base="$(basename "$f")"' \
+      '    cp -f "$f" "$AGENT_HOME/.ssh/$base"' \
+      '    chown "${AGENT_UID}:0" "$AGENT_HOME/.ssh/$base"' \
+      '    case "$base" in' \
+      '      *.pub|config|known_hosts) chmod 0644 "$AGENT_HOME/.ssh/$base" ;;' \
+      '      *) chmod 0600 "$AGENT_HOME/.ssh/$base" ;;' \
+      '    esac' \
+      '  done' \
+      'fi' \
+      'if [ -s "$AGENT_HOME/.secrets/env/agent.env" ]; then' \
+      '  /usr/bin/python3 /usr/local/libexec/servideo/convert-env-for-ssh.py "$AGENT_HOME/.secrets/env/agent.env" "$AGENT_HOME/.ssh/environment"' \
+      '  chown "${AGENT_UID}:0" "$AGENT_HOME/.ssh/environment"' \
+      '  chmod 0600 "$AGENT_HOME/.ssh/environment"' \
+      'fi' \
+      '/usr/sbin/sshd -t -f /etc/ssh/sshd_sandbox_config' \
+      'exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_sandbox_config' \
+      > /usr/local/bin/openclaw-sandbox-entrypoint.sh && \
+    chmod 0755 /usr/local/bin/openclaw-sandbox-entrypoint.sh
+
+EXPOSE {{ openclaw_sandbox_ssh_port | default(2222) }}
+ENTRYPOINT ["/usr/local/bin/openclaw-sandbox-entrypoint.sh"]
