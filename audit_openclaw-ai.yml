@@ -108,8 +108,8 @@
                 except Exception as e:
                     print(name, 'initialize ERR', type(e).__name__, str(e)[:200])
             PYEOF
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw plugins list 2>&1 | head -n 40 || true' &&
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'grep -rn "mcp.servers\|streamable-http" /usr/local/lib/nodejs/lib/node_modules/openclaw/dist/ 2>/dev/null | head -n 30 || true'
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'grep -rn "acquireSessionMcpRuntime" /usr/local/lib/nodejs/lib/node_modules/openclaw/dist/ 2>/dev/null | head -n 20 || true' &&
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'grep -rn "mcp\?\.servers" /usr/local/lib/nodejs/lib/node_modules/openclaw/dist/ 2>/dev/null | cut -d: -f1 | sort -u | head -n 30 || true'
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
