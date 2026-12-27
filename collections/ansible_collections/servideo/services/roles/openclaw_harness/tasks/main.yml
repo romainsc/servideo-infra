@@ -166,8 +166,12 @@
       ## Skills (`skills_read`)
       - Pour charger les instructions d'un skill avec `skills_read`, passer uniquement `name` (omettre `relativePath`, les skills sandbox sont instruction-only).
 
-      ## Fichiers générés (`.pdf`, `.png`, `.svg`)
-      - Pour qu'un fichier généré dans le workspace soit directement cliquable/téléchargeable dans le chat Control UI, émettre une ligne dédiée `MEDIA:<chemin_relatif_au_workspace>` (sans autre texte sur cette ligne).
+      ## Fichiers générés (règle obligatoire)
+      - Après toute génération de `.pdf`, `.png`, `.svg` ou `.html`, terminer **automatiquement** la réponse par une ligne seule `MEDIA:<chemin_relatif_au_workspace>` par fichier (sans autre texte sur cette ligne, sans attendre que l'utilisateur le demande).
+      - Consulter le skill `servideo-doc-artifacts` pour les commandes directes `mmdc`, `dot`, `pandoc` et `xelatex` sans lancer `--help`.
+
+      ## Documentation Red Hat
+      - Pour toute question Red Hat (RHEL, Podman, OpenShift, Ansible, SELinux, FIPS, CVE, errata, cycle de vie / EOL), interroger en priorité `rhokp__search`, `rhokp-product__*` et `rhokp-security__*` avant toute recherche web externe.
   become: true
   become_user: "{{ service_user }}"
   when:

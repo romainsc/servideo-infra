@@ -24,6 +24,17 @@
       ansible.builtin.set_fact:
         _audit_uid: "{{ (_audit_passwd.stdout.split(':'))[2] }}"
 
+    - name: Attendre que le gateway OpenClaw réponde sur 10.254.0.1:18789
+      ansible.builtin.uri:
+        url: "http://10.254.0.1:18789/"
+        status_code: 200
+        timeout: 5
+      register: _gw_ready
+      until: _gw_ready.status == 200
+      retries: 25
+      delay: 3
+      failed_when: false
+
     - name: Lancer en parallèle les vérifications lecture seule de agentweboc
       ansible.builtin.shell: |
         {{ item.cmd }}
@@ -89,6 +100,8 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
+            echo "=== openclaw plugins inspect brave ==="
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw plugins inspect brave --runtime --json | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps({\"id\": d.get(\"id\"), \"enabled\": d.get(\"enabled\"), \"status\": d.get(\"status\"), \"error\": d.get(\"error\"), \"webSearchProviders\": d.get(\"webSearchProviders\") or d.get(\"contracts\", {}).get(\"webSearchProviders\")}, indent=2))"' 2>&1 || true
             echo "=== openclaw agent systemPromptReport.tools (names) ==="
             podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Réponds uniquement OK." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}); m=r.get(\"meta\",{}).get(\"systemPromptReport\",{}); print(\"tools=\", [e.get(\"name\") for e in (m.get(\"tools\",{}).get(\"entries\") or [])])"' 2>&1 || true
         - name: "agent_logs"
@@ -138,12 +151,16 @@
             if 'sessions' in tables:
                 cols = [c[1] for c in cur.execute("PRAGMA table_info(sessions)").fetchall()]
                 out['sessions_cols'] = cols
-                rows = cur.execute("SELECT * FROM sessions ORDER BY rowid DESC LIMIT 5").fetchall()
+                order_col = next((c for c in ('updated_at', 'created_at', 'timestamp', 'seq', 'id') if c in cols), None)
+                q = f"SELECT * FROM sessions ORDER BY {order_col} DESC LIMIT 5" if order_col else "SELECT * FROM sessions LIMIT 5"
+                rows = cur.execute(q).fetchall()
                 out['recent_sessions'] = [dict(zip(cols, [str(x)[:300] if x is not None else None for x in r])) for r in rows]
             for t in tables:
                 if any(k in t.lower() for k in ('transcript', 'message', 'event', 'row', 'turn')):
                     cols = [c[1] for c in cur.execute(f"PRAGMA table_info({t})").fetchall()]
-                    rows = cur.execute(f"SELECT * FROM {t} ORDER BY rowid DESC LIMIT 30").fetchall()
+                    order_col = next((c for c in ('updated_at', 'created_at', 'timestamp', 'seq', 'id') if c in cols), None)
+                    q = f"SELECT * FROM {t} ORDER BY {order_col} DESC LIMIT 30" if order_col else f"SELECT * FROM {t} LIMIT 30"
+                    rows = cur.execute(q).fetchall()
                     out[t] = [dict(zip(cols, [str(x)[:600] if x is not None else None for x in r])) for r in rows]
             print(json.dumps(out, indent=2, ensure_ascii=False))
         except Exception as e:
