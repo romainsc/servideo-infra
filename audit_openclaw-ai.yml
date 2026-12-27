@@ -112,26 +112,25 @@
                 except Exception as e:
                     print(name, 'ERR', type(e).__name__, str(e)[:200])
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            for fname, terms in [
-                ('attempt-CE97EuoS.mjs', ['acquireSessionMcpRuntime', 'materializeBundleMcpToolsForRun', 'shouldCreateBundleMcpRuntimeForGrant']),
-                ('attempt-tool-grant-BPdKwxm3.mjs', ['shouldCreateBundleMcpRuntimeForGrant']),
-            ]:
-                p = dist / fname
-                if not p.exists():
-                    print('MISSING:', fname)
-                    continue
-                txt = p.read_text('utf-8', 'replace')
-                for t in terms:
-                    idx = 0
-                    found = 0
-                    while found < 3:
-                        pos = txt.find(t, idx)
-                        if pos == -1:
-                            break
-                        print(f'=== {fname} [{t} @{pos}] ===')
-                        print(txt[max(0, pos - 250):pos + 450])
-                        idx = pos + len(t)
-                        found += 1
+            p = dist / 'attempt-CE97EuoS.mjs'
+            txt = p.read_text('utf-8', 'replace')
+            pos = txt.find('materializeBundleMcpToolsForRun', 30000)
+            print('=== attempt-CE97EuoS.mjs after materializeBundleMcpToolsForRun ===')
+            print(txt[pos:pos + 2200])
+            p2 = dist / 'agent-bundle-mcp-materialize-D72lPAnX.mjs'
+            if p2.exists():
+                t2 = p2.read_text('utf-8', 'replace')
+                print(f'=== agent-bundle-mcp-materialize-D72lPAnX.mjs (len={len(t2)}) ===')
+                print(t2[:2500])
+                if len(t2) > 2500:
+                    print('--- tail ---')
+                    print(t2[2500:5000])
+            print('=== toolSearch refs ===')
+            for f in sorted(dist.glob('*.mjs')):
+                ft = f.read_text('utf-8', 'replace')
+                if 'toolSearch' in ft:
+                    i = ft.find('toolSearch')
+                    print(f.name, ':', ft[max(0, i-80):i+160])
             PYEOF
         - name: "agent_logs"
           cmd: >-
