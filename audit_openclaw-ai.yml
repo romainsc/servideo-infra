@@ -126,6 +126,27 @@
       delay: 2
       failed_when: false
 
+    - name: Récupérer la trace JSONL de la dernière session OpenClaw
+      ansible.builtin.shell: |
+        f=$(podman exec servideo-agent-internet-only-openclaw-agent sh -c 'ls -t /home/agent/.openclaw/agents/main/sessions/*.jsonl 2>/dev/null | head -n 1')
+        if [ -n "$f" ]; then
+          podman exec servideo-agent-internet-only-openclaw-agent cat "$f"
+        fi
+      become: true
+      become_user: agentweboc
+      register: _last_session_jsonl
+      changed_when: false
+      failed_when: false
+
+    - name: Écrire la trace JSONL localement
+      ansible.builtin.copy:
+        content: "{{ _last_session_jsonl.stdout | default('') }}"
+        dest: "/tmp/openclaw-last-session-{{ inventory_hostname }}.jsonl"
+        mode: '0644'
+      delegate_to: localhost
+      become: false
+      when: (_last_session_jsonl.stdout | default('') | length) > 0
+
     - name: Générer le rapport d'audit OpenClaw localement
       ansible.builtin.template:
         src: templates/audit_openclaw-ai.md.j2

@@ -156,6 +156,22 @@
     - (service_state | default('present')) == 'present'
     - openclaw_custom_skills_enabled | default(false) | bool
 
+- name: Documenter l'usage de skills_read dans TOOLS.md du workspace OpenClaw
+  ansible.builtin.blockinfile:
+    path: "{{ _openclaw_user_data.home }}/openclaw/workspace/TOOLS.md"
+    create: true
+    mode: '0644'
+    marker: "<!-- {mark} ANSIBLE MANAGED OPENCLAW TOOLS -->"
+    block: |
+      ## Skills (`skills_read`)
+      - Pour charger les instructions d'un skill avec `skills_read`, passer uniquement `name` (omettre `relativePath`, les skills sandbox sont instruction-only).
+  become: true
+  become_user: "{{ service_user }}"
+  when:
+    - (service_state | default('present')) == 'present'
+    - _openclaw_user_data is defined
+    - _openclaw_user_data.home is defined
+
 - name: Préparer les fichiers secrets de configuration openclaw
   ansible.builtin.set_fact:
     _openclaw_secret_files: >-
