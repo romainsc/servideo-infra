@@ -89,31 +89,30 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            podman exec -i servideo-agent-internet-only-openclaw-agent node --input-type=module - <<'JSEOF'
-            import fs from 'node:fs';
-            const cfg = JSON.parse(fs.readFileSync('/home/agent/.openclaw/openclaw.json', 'utf8'));
-            const m3 = await import('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist/agent-bundle-mcp-materialize-D72lPAnX.mjs');
-            const createBundleMcpToolRuntime = m3.createBundleMcpToolRuntime || m3.n;
-            const mat = await createBundleMcpToolRuntime({
-              cfg,
-              workspaceDir: '/home/agent/.openclaw/workspace',
-              agentDir: '/home/agent/.openclaw/agents/main/agent',
-            });
-            console.log('=== createBundleMcpToolRuntime tools ===', (mat?.tools || []).map(t => t.name));
-            console.log('=== diagnostics ===', mat?.diagnostics || []);
-            await mat?.dispose?.();
-            JSEOF
             podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
             import pathlib
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            for term in ['toolSearchControlsEnabled', 'openclaw:core:', 'filterLocalModelLeanTools']:
-                print(f'=== grep {term} ===')
-                for f in sorted(dist.glob('*.mjs')):
-                    t = f.read_text('utf-8', 'replace')
-                    pos = t.find(term)
-                    if pos != -1:
-                        print(f.name, ':', t[max(0, pos - 120):pos + 320])
+            for fname, term, span in [
+                ('tool-schema-projection-B9L3KtZf.mjs', 'filterRuntimeCompatibleTools', 2500),
+                ('tool-policy-pipeline-Dg3xEiNf.mjs', 'applyToolPolicyPipeline', 2500),
+                ('attempt-CE97EuoS.mjs', 'toolSearchControlsEnabledForRun', 2000),
+                ('tool-surface-bridge-DWGa53NC.mjs', None, 3500),
+            ]:
+                p = dist / fname
+                if not p.exists():
+                    print('MISSING:', fname)
+                    continue
+                txt = p.read_text('utf-8', 'replace')
+                if term is None:
+                    print(f'=== {fname} (len={len(txt)}) ===')
+                    print(txt[:span])
+                else:
+                    pos = txt.find(term)
+                    print(f'=== {fname} [{term} @{pos}] ===')
+                    print(txt[max(0, pos - 400):pos + span] if pos != -1 else 'NOT FOUND')
             PYEOF
+            echo "=== openclaw agent --local MCP tool check ==="
+            podman exec servideo-agent-internet-only-openclaw-agent openclaw agent --agent main --local --message "Liste exactement tous les outils commençant par searxng ou rhokp dont tu disposes dans ton schéma d'outils. Ne lance aucune commande, réponds uniquement par la liste ou AUCUN." --json 2>&1 | head -c 4000 || true
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
