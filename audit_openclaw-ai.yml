@@ -130,21 +130,24 @@
       ansible.builtin.shell: |
         podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
         import json, sqlite3
-        db = sqlite3.connect('file:/home/agent/.openclaw/agents/main/agent/openclaw-agent.sqlite?mode=ro', uri=True)
-        cur = db.cursor()
-        tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-        out = {'tables': tables}
-        if 'sessions' in tables:
-            cols = [c[1] for c in cur.execute("PRAGMA table_info(sessions)").fetchall()]
-            out['sessions_cols'] = cols
-            rows = cur.execute("SELECT * FROM sessions ORDER BY rowid DESC LIMIT 5").fetchall()
-            out['recent_sessions'] = [dict(zip(cols, [str(x)[:300] if x is not None else None for x in r])) for r in rows]
-        for t in tables:
-            if any(k in t.lower() for k in ('transcript', 'message', 'event', 'row', 'turn')):
-                cols = [c[1] for c in cur.execute(f"PRAGMA table_info({t})").fetchall()]
-                rows = cur.execute(f"SELECT * FROM {t} ORDER BY rowid DESC LIMIT 30").fetchall()
-                out[t] = [dict(zip(cols, [str(x)[:600] if x is not None else None for x in r])) for r in rows]
-        print(json.dumps(out, indent=2, ensure_ascii=False))
+        try:
+            db = sqlite3.connect('file:/home/agent/.openclaw/agents/main/agent/openclaw-agent.sqlite?mode=ro', uri=True, timeout=5.0)
+            cur = db.cursor()
+            tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+            out = {'tables': tables}
+            if 'sessions' in tables:
+                cols = [c[1] for c in cur.execute("PRAGMA table_info(sessions)").fetchall()]
+                out['sessions_cols'] = cols
+                rows = cur.execute("SELECT * FROM sessions ORDER BY rowid DESC LIMIT 5").fetchall()
+                out['recent_sessions'] = [dict(zip(cols, [str(x)[:300] if x is not None else None for x in r])) for r in rows]
+            for t in tables:
+                if any(k in t.lower() for k in ('transcript', 'message', 'event', 'row', 'turn')):
+                    cols = [c[1] for c in cur.execute(f"PRAGMA table_info({t})").fetchall()]
+                    rows = cur.execute(f"SELECT * FROM {t} ORDER BY rowid DESC LIMIT 30").fetchall()
+                    out[t] = [dict(zip(cols, [str(x)[:600] if x is not None else None for x in r])) for r in rows]
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        except Exception as e:
+            print(json.dumps({'error': type(e).__name__, 'message': str(e)}))
         PYEOF
       become: true
       become_user: agentweboc
