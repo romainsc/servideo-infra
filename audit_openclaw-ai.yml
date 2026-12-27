@@ -89,24 +89,27 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            echo "=== openclaw agent (live gateway) MCP tool check ==="
-            podman exec servideo-agent-internet-only-openclaw-agent openclaw agent --agent main --message "Liste exactement tous les noms d'outils commençant par searxng, rhokp, ou tool_search dont tu disposes dans ton schéma d'outils. Ne lance aucune commande, réponds uniquement par la liste ou AUCUN." --json 2>&1 | head -c 4000 || true
-            echo ""
+            echo "=== openclaw agent systemPromptReport.tools ==="
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Réponds uniquement OK." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}).get(\"meta\",{}).get(\"systemPromptReport\",{}); print(json.dumps({\"tools\": r.get(\"tools\"), \"sandbox\": r.get(\"sandbox\")}, indent=2))"' 2>&1 || true
             podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-            import pathlib
+            import json, pathlib
+            cfg = json.loads(pathlib.Path('/home/agent/.openclaw/openclaw.json').read_text())
+            print('=== openclaw.json agents.defaults.sandbox ===')
+            print(json.dumps((cfg.get('agents') or {}).get('defaults', {}).get('sandbox'), indent=2))
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            p = dist / 'attempt-CE97EuoS.mjs'
-            t = p.read_text('utf-8', 'replace')
-            for term in ['applyToolSearchCatalog', 'toolSearchControlsEnabled']:
+            for fname, term, span in [
+                ('tool-policy-qv2D35HJ.mjs', 'DEFAULT_PLUGIN_TOOLS_ALLOWLIST_ENTRY', 3000),
+                ('conversation-capability-profile-CzAF2Tqn.mjs', 'resolveConversationToolPolicies', 3000),
+                ('tool-policy-pipeline-Dg3xEiNf.mjs', 'buildDefaultToolPolicyPipelineSteps', 2000),
+            ]:
+                p = dist / fname
+                if not p.exists():
+                    print('MISSING:', fname)
+                    continue
+                t = p.read_text('utf-8', 'replace')
                 pos = t.find(term)
-                print(f'=== attempt-CE97EuoS.mjs [{term} @{pos}] ===')
-                print(t[max(0, pos - 300):pos + 1200] if pos != -1 else 'NOT FOUND')
-            p2 = dist / 'tool-policy-qv2D35HJ.mjs'
-            if p2.exists():
-                t2 = p2.read_text('utf-8', 'replace')
-                pos2 = t2.find('filterToolsByPolicy')
-                print(f'=== tool-policy-qv2D35HJ.mjs [filterToolsByPolicy @{pos2}] ===')
-                print(t2[max(0, pos2 - 200):pos2 + 1200] if pos2 != -1 else t2[:1500])
+                print(f'=== {fname} [{term} @{pos}] ===')
+                print(t[max(0, pos - 200):pos + span] if pos != -1 else t[:2000])
             PYEOF
         - name: "agent_logs"
           cmd: >-
