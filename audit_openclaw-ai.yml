@@ -60,6 +60,8 @@
               'subagents': cfg.get('agents', {}).get('defaults', {}).get('subagents', {}),
               'sandbox': cfg.get('agents', {}).get('defaults', {}).get('sandbox', {}),
               'skills': cfg.get('skills', {}),
+              'tools': cfg.get('tools', {}),
+              'plugins': cfg.get('plugins', {}),
               'model_providers': list(cfg.get('models', {}).get('providers', {}).keys()),
               'env_var_keys': list(cfg.get('env', {}).get('vars', {}).keys())
             }, indent=2))" &&
@@ -100,8 +102,6 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            echo "=== openclaw plugins inspect brave ==="
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw plugins inspect brave --runtime --json | python3 -c "import sys,json; d=json.load(sys.stdin); print(json.dumps({\"id\": d.get(\"id\"), \"enabled\": d.get(\"enabled\"), \"status\": d.get(\"status\"), \"error\": d.get(\"error\"), \"webSearchProviders\": d.get(\"webSearchProviders\") or d.get(\"contracts\", {}).get(\"webSearchProviders\")}, indent=2))"' 2>&1 || true
             echo "=== openclaw agent systemPromptReport.tools (names) ==="
             podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Réponds uniquement OK." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}); m=r.get(\"meta\",{}).get(\"systemPromptReport\",{}); print(\"tools=\", [e.get(\"name\") for e in (m.get(\"tools\",{}).get(\"entries\") or [])])"' 2>&1 || true
         - name: "agent_logs"
@@ -139,30 +139,59 @@
       delay: 2
       failed_when: false
 
-    - name: Récupérer la trace de la dernière session OpenClaw (SQLite)
+    - name: Récupérer la trace intégrale de la dernière session dashboard OpenClaw (SQLite)
       ansible.builtin.shell: |
         podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-        import json, sqlite3
+        import json, sqlite3, subprocess
+        def read_events(cur, session_id):
+            rows = cur.execute(
+                "SELECT seq, created_at, event_json, length(event_zstd) "
+                "FROM transcript_events WHERE session_id = ? "
+                "ORDER BY CAST(seq AS INTEGER) ASC",
+                (session_id,)
+            ).fetchall()
+            events = []
+            for seq, created_at, event_json, zstd_len in rows:
+                entry = {'seq': seq, 'created_at': created_at}
+                if event_json is not None:
+                    try:
+                        entry['event'] = json.loads(event_json)
+                    except Exception:
+                        entry['event_raw'] = event_json
+                else:
+                    entry['event_zstd_bytes'] = zstd_len
+                events.append(entry)
+            return events
         try:
-            db = sqlite3.connect('file:/home/agent/.openclaw/agents/main/agent/openclaw-agent.sqlite?mode=ro', uri=True, timeout=5.0)
-            cur = db.cursor()
-            tables = [r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-            out = {'tables': tables}
-            if 'sessions' in tables:
-                cols = [c[1] for c in cur.execute("PRAGMA table_info(sessions)").fetchall()]
-                out['sessions_cols'] = cols
-                order_col = next((c for c in ('updated_at', 'created_at', 'timestamp', 'seq', 'id') if c in cols), None)
-                q = f"SELECT * FROM sessions ORDER BY {order_col} DESC LIMIT 5" if order_col else "SELECT * FROM sessions LIMIT 5"
-                rows = cur.execute(q).fetchall()
-                out['recent_sessions'] = [dict(zip(cols, [str(x)[:300] if x is not None else None for x in r])) for r in rows]
-            for t in tables:
-                if any(k in t.lower() for k in ('transcript', 'message', 'event', 'row', 'turn')):
-                    cols = [c[1] for c in cur.execute(f"PRAGMA table_info({t})").fetchall()]
-                    order_col = next((c for c in ('updated_at', 'created_at', 'timestamp', 'seq', 'id') if c in cols), None)
-                    q = f"SELECT * FROM {t} ORDER BY {order_col} DESC LIMIT 30" if order_col else f"SELECT * FROM {t} LIMIT 30"
-                    rows = cur.execute(q).fetchall()
-                    out[t] = [dict(zip(cols, [str(x)[:600] if x is not None else None for x in r])) for r in rows]
-            print(json.dumps(out, indent=2, ensure_ascii=False))
+            raw = subprocess.check_output(['openclaw', 'sessions', '--json'], text=True)
+            data = json.loads(raw)
+            sessions = data.get('sessions', [])
+            dash = [s for s in sessions if (s.get('key') or '').startswith('agent:main:dashboard:')]
+            non_main = [s for s in sessions if s.get('key') != 'agent:main:main']
+            pool = dash or non_main or sessions
+            if not pool:
+                print(json.dumps({'session': None, 'event_count': 0, 'events': [], 'subagents': []}))
+            else:
+                target = max(pool, key=lambda s: s.get('updatedAt') or 0)
+                target_key = target.get('key')
+                children = [
+                    s for s in sessions
+                    if s.get('spawnedBy') == target_key or s.get('parentSessionKey') == target_key
+                ]
+                children.sort(key=lambda s: s.get('sessionStartedAt') or s.get('updatedAt') or 0)
+                db = sqlite3.connect('file:/home/agent/.openclaw/agents/main/agent/openclaw-agent.sqlite?mode=ro', uri=True, timeout=5.0)
+                cur = db.cursor()
+                t_events = read_events(cur, target.get('sessionId'))
+                sub_out = []
+                for ch in children:
+                    c_events = read_events(cur, ch.get('sessionId'))
+                    sub_out.append({'session': ch, 'event_count': len(c_events), 'events': c_events})
+                print(json.dumps({
+                    'session': target,
+                    'event_count': len(t_events),
+                    'events': t_events,
+                    'subagents': sub_out
+                }, indent=2, ensure_ascii=False))
         except Exception as e:
             print(json.dumps({'error': type(e).__name__, 'message': str(e)}))
         PYEOF

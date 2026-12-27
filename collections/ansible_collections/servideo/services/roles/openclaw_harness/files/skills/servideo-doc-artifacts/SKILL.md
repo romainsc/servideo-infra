@@ -41,10 +41,7 @@ pdftoppm -png -r 150 rapport.pdf page
 
 ## Publication automatique dans la Control UI (obligatoire)
 
-Dès qu'un fichier `.png`, `.svg`, `.pdf`, `.html` ou `.zip` est généré dans le workspace, **toujours** terminer la réponse par une ligne seule :
+Dès qu'un fichier `.png`, `.svg`, `.pdf`, `.html` ou `.zip` est généré dans le workspace, le publier automatiquement dans la conversation courante sans attendre que l'utilisateur le demande :
 
-```text
-MEDIA:<chemin_relatif_au_workspace>
-```
-
-Une ligne par fichier, sans texte supplémentaire sur cette ligne, et sans attendre que l'utilisateur le demande.
+1. **Méthode principale (protocole riche OpenClaw)** : appeler l'outil `message` avec `action: "send"` et `media: "<chemin_relatif_au_workspace>"` (ou `attachments: [{"media": "architecture.png"}, {"media": "rapport.pdf"}]` pour plusieurs fichiers). Dans la Control UI, `message(action="send")` publie directement en pièce cliquable et téléchargeable dans la conversation courante.
+2. **Repli texte brut (si l'outil `message` est absent)** : écrire une ligne de **texte brut** `MEDIA:<chemin_relatif_au_workspace>` à la fin de la réponse finale (seule sur sa ligne, hors bloc de code). **Attention : `MEDIA:` n'est PAS un outil — ne jamais invoquer un appel d'outil (`toolCall`) nommé `MEDIA:...`.**

@@ -18,9 +18,7 @@ openclaw_sandbox_ssh_enabled: false
 openclaw_sandbox_ssh_port: 2222
 openclaw_sandbox_tools_also_allow:
   - "bundle-mcp"
-  - "deep_research"
-  - "web_search"
-  - "web_fetch"
+  - "message"
 openclaw_sandbox_client_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-client-key"
 openclaw_sandbox_host_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-host-key"
 
@@ -31,7 +29,7 @@ openclaw_skills_allow_uploaded_archives: false
 openclaw_custom_skills_enabled: true
 openclaw_install_summarize: true
 openclaw_install_blogwatcher: true
-openclaw_install_brave_plugin: true
+openclaw_disable_deep_research: true
 
 # Clés API par fournisseur (multi-provider ZDR)
 openclaw_baseten_api_key: "{{ vault_baseten_api_key | default('') }}"
@@ -39,7 +37,6 @@ openclaw_openrouter_api_key: "{{ vault_openrouter_api_key | default('') }}"
 openclaw_deepinfra_api_key: "{{ vault_deepinfra_api_key | default('') }}"
 openclaw_nebius_api_key: "{{ vault_nebius_api_key | default('') }}"
 openclaw_fireworks_api_key: "{{ vault_fireworks_api_key | default('') }}"
-openclaw_brave_api_key: "{{ vault_openclaw_brave_api_key | default(vault_searxng_brave_api_key | default(vault_agentweb_brave_api_key | default(''))) }}"
 
 # Garde-fous ZDR pour OpenRouter (provider natif OpenClaw, non écrasé dans models.providers)
 openclaw_openrouter_zdr_params:
@@ -62,8 +59,10 @@ openclaw_providers_catalog:
     models:
       - id: "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B"
         name: "Nemotron 3.5 Super VL 120B (Baseten ZDR)"
+        input: ["text", "image"]
       - id: "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B"
         name: "Nemotron 3 Ultra 550B (Baseten ZDR)"
+        input: ["text"]
   nebius:
     base_url: "https://api.tokenfactory.nebius.com/v1"
     env_var: "NEBIUS_API_KEY"
@@ -71,6 +70,7 @@ openclaw_providers_catalog:
     models:
       - id: "nvidia/Nemotron-3.5-Super-VL"
         name: "Nemotron 3.5 Super VL (Nebius EU ZDR)"
+        input: ["text", "image"]
   deepinfra:
     base_url: "https://api.deepinfra.com/v1/openai"
     env_var: "DEEPINFRA_API_KEY"
@@ -78,10 +78,13 @@ openclaw_providers_catalog:
     models:
       - id: "nvidia/NVIDIA-Nemotron-3.5-Lightning"
         name: "Nemotron 3.5 Lightning (DeepInfra ZDR)"
+        input: ["text"]
       - id: "nvidia/NVIDIA-Nemotron-3.5-Super-VL"
         name: "Nemotron 3.5 Super VL (DeepInfra ZDR)"
+        input: ["text", "image"]
       - id: "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B"
         name: "Nemotron 3 Ultra 550B (DeepInfra ZDR)"
+        input: ["text"]
   fireworks:
     base_url: "https://api.fireworks.ai/inference/v1"
     env_var: "FIREWORKS_API_KEY"
@@ -89,8 +92,10 @@ openclaw_providers_catalog:
     models:
       - id: "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b"
         name: "Nemotron 3.5 Lightning (Fireworks ZDR)"
+        input: ["text"]
       - id: "accounts/fireworks/models/nemotron-3-ultra-nvfp4"
         name: "Nemotron 3 Ultra 550B (Fireworks ZDR)"
+        input: ["text"]
 
 # Extensions optionnelles par instance (fusionnées avec agent_base)
 openclaw_extra_persistent_dirs: []
