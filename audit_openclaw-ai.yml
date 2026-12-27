@@ -90,47 +90,30 @@
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
             podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-            import json, pathlib, urllib.request
+            import json, pathlib
             cfg = json.loads(pathlib.Path('/home/agent/.openclaw/openclaw.json').read_text())
-            srvs = cfg.get('mcp', {}).get('servers', {})
-            for name in ('rhokp', 'searxng'):
-                s = srvs.get(name, {})
-                hdrs = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}
-                if 'Authorization' in (s.get('headers') or {}):
-                    hdrs['Authorization'] = s['headers']['Authorization']
-                init_p = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'audit', 'version': '1.0'} } }).encode()
-                try:
-                    with urllib.request.urlopen(urllib.request.Request(s['url'], data=init_p, headers=hdrs, method='POST'), timeout=8) as r:
-                        sid = r.headers.get('Mcp-Session-Id') or r.headers.get('mcp-session-id')
-                        print(name, 'init HTTP', r.status, 'sid=', sid)
-                    if sid:
-                        hdrs['Mcp-Session-Id'] = sid
-                    list_p = json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {} }).encode()
-                    with urllib.request.urlopen(urllib.request.Request(s['url'], data=list_p, headers=hdrs, method='POST'), timeout=8) as r2:
-                        body = r2.read().decode('utf-8', 'replace')
-                        print(name, 'tools/list HTTP', r2.status, body[:600])
-                except Exception as e:
-                    print(name, 'ERR', type(e).__name__, str(e)[:200])
+            print('=== openclaw.json tools ===')
+            print(json.dumps(cfg.get('tools'), indent=2))
+            print('=== openclaw.json mcp keys ===')
+            print(list((cfg.get('mcp') or {}).get('servers', {}).keys()))
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            p = dist / 'attempt-CE97EuoS.mjs'
-            txt = p.read_text('utf-8', 'replace')
-            pos = txt.find('materializeBundleMcpToolsForRun', 30000)
-            print('=== attempt-CE97EuoS.mjs after materializeBundleMcpToolsForRun ===')
-            print(txt[pos:pos + 2200])
-            p2 = dist / 'agent-bundle-mcp-materialize-D72lPAnX.mjs'
-            if p2.exists():
-                t2 = p2.read_text('utf-8', 'replace')
-                print(f'=== agent-bundle-mcp-materialize-D72lPAnX.mjs (len={len(t2)}) ===')
-                print(t2[:2500])
-                if len(t2) > 2500:
-                    print('--- tail ---')
-                    print(t2[2500:5000])
-            print('=== toolSearch refs ===')
-            for f in sorted(dist.glob('*.mjs')):
-                ft = f.read_text('utf-8', 'replace')
-                if 'toolSearch' in ft:
-                    i = ft.find('toolSearch')
-                    print(f.name, ':', ft[max(0, i-80):i+160])
+            for fname, term, span in [
+                ('attempt-tool-grant-BPdKwxm3.mjs', None, 3000),
+                ('effective-tool-policy-D7ciYrkV.mjs', 'applyFinalEffectiveToolPolicy', 2500),
+                ('agent-bundle-mcp-materialize-D72lPAnX.mjs', 'function materializeBundleMcpToolsForRun', 2500),
+            ]:
+                p = dist / fname
+                if not p.exists():
+                    print('MISSING:', fname)
+                    continue
+                txt = p.read_text('utf-8', 'replace')
+                if term is None:
+                    print(f'=== {fname} (len={len(txt)}) ===')
+                    print(txt[:span])
+                else:
+                    pos = txt.find(term)
+                    print(f'=== {fname} [{term} @{pos}] ===')
+                    print(txt[max(0, pos - 200):pos + span] if pos != -1 else 'NOT FOUND')
             PYEOF
         - name: "agent_logs"
           cmd: >-
