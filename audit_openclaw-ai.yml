@@ -89,55 +89,31 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-            import pathlib
-            dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            # 1. Tail of materializeBundleMcpToolsForRun
-            p_mat = dist / 'agent-bundle-mcp-materialize-D72lPAnX.mjs'
-            t_mat = p_mat.read_text('utf-8', 'replace')
-            print('=== materializeBundleMcpToolsForRun TAIL (14800..end) ===')
-            print(t_mat[14800:])
-            # 2. Small key modules
-            for fname in [
-                'agent-bundle-mcp-names-CR4QEOJd.mjs',
-                'mcp-tool-filter-DLSYgbei.mjs',
-                'tool-search-config-lVKWImlW.mjs',
-                'tool-surface-model-plan-DfKzttDX.mjs',
-                'attempt-tool-construction-plan-HxOmq2Bm.mjs',
-            ]:
-                p = dist / fname
-                if p.exists():
-                    txt = p.read_text('utf-8', 'replace')
-                    print(f'=== {fname} (len={len(txt)}) ===')
-                    print(txt[:4000])
-                else:
-                    print('MISSING:', fname)
-            # 3. attempt-CE97EuoS.mjs around projectTools & toolSearch
-            p_att = dist / 'attempt-CE97EuoS.mjs'
-            t_att = p_att.read_text('utf-8', 'replace')
-            pos = t_att.find('const projectTools=')
-            print(f'=== attempt-CE97EuoS.mjs projectTools @{pos} ===')
-            print(t_att[pos:pos + 3500] if pos != -1 else 'NOT FOUND')
-            PYEOF
             podman exec -i servideo-agent-internet-only-openclaw-agent node --input-type=module - <<'JSEOF'
             import fs from 'node:fs';
             const cfg = JSON.parse(fs.readFileSync('/home/agent/.openclaw/openclaw.json', 'utf8'));
-            const m1 = await import('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist/agent-bundle-mcp-runtime-config-DpKc58L-.mjs');
-            const m2 = await import('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist/agent-bundle-mcp-manager-api-eKtR43ai.mjs');
             const m3 = await import('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist/agent-bundle-mcp-materialize-D72lPAnX.mjs');
-            const loadSessionMcpConfig = m1.loadSessionMcpConfig || m1.n;
-            const acquireSessionMcpRuntime = m2.acquireSessionMcpRuntime || m2.n;
-            const materializeBundleMcpToolsForRun = m3.materializeBundleMcpToolsForRun || m3.r;
-            const mcpCfg = loadSessionMcpConfig({ cfg, workspaceDir: '/home/agent/.openclaw/workspace', logDiagnostics: true });
-            console.log('=== loadSessionMcpConfig servers ===', Object.keys(mcpCfg.loaded?.mcpServers || {}));
-            const runtime = await acquireSessionMcpRuntime({ cfg, workspaceDir: '/home/agent/.openclaw/workspace', sessionId: 'audit-mcp-1', sessionKey: 'agent:main:audit', agentId: 'main' });
-            console.log('=== acquireSessionMcpRuntime keys ===', runtime ? Object.keys(runtime) : null);
-            if (runtime) {
-              const mat = await materializeBundleMcpToolsForRun({ ...runtime, pluginIdsByServer: mcpCfg.loaded?.pluginIdsByServer, agentId: 'main' });
-              console.log('=== materializeBundleMcpToolsForRun tools ===', (mat?.tools || []).map(t => ({ name: t.name, desc: (t.description || '').slice(0, 80) })));
-              await mat?.dispose?.();
-            }
+            const createBundleMcpToolRuntime = m3.createBundleMcpToolRuntime || m3.n;
+            const mat = await createBundleMcpToolRuntime({
+              cfg,
+              workspaceDir: '/home/agent/.openclaw/workspace',
+              agentDir: '/home/agent/.openclaw/agents/main/agent',
+            });
+            console.log('=== createBundleMcpToolRuntime tools ===', (mat?.tools || []).map(t => t.name));
+            console.log('=== diagnostics ===', mat?.diagnostics || []);
+            await mat?.dispose?.();
             JSEOF
+            podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
+            import pathlib
+            dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
+            for term in ['toolSearchControlsEnabled', 'openclaw:core:', 'filterLocalModelLeanTools']:
+                print(f'=== grep {term} ===')
+                for f in sorted(dist.glob('*.mjs')):
+                    t = f.read_text('utf-8', 'replace')
+                    pos = t.find(term)
+                    if pos != -1:
+                        print(f.name, ':', t[max(0, pos - 120):pos + 320])
+            PYEOF
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
