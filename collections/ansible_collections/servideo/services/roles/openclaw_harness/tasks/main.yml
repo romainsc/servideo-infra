@@ -167,7 +167,7 @@
       - Pour charger les instructions d'un skill avec `skills_read`, passer uniquement `name` (omettre `relativePath`, les skills sandbox sont instruction-only).
 
       ## Fichiers générés (règle obligatoire)
-      - Après toute génération de `.pdf`, `.png`, `.svg` ou `.html`, publier automatiquement les fichiers via l'outil `message` (`action: "send"`, `media` ou `attachments`) sans attendre que l'utilisateur le demande. En repli uniquement (si `message` est absent), écrire une ligne de **texte brut** `MEDIA:<chemin_relatif_au_workspace>` dans la réponse finale (ne jamais appeler d'outil nommé `MEDIA:...`).
+      - Après toute génération de `.pdf`, `.png`, `.svg` ou `.html` dans le workspace, rendre **immédiatement et automatiquement** chaque fichier cliquable/téléchargeable à la fin de la réponse finale en écrivant une ligne de **texte brut** seule : `MEDIA:<chemin_relatif>` (sans bloc de code, sans demander confirmation à l'utilisateur, et sans jamais appeler d'outil nommé `MEDIA:...`).
       - Consulter le skill `servideo-doc-artifacts` pour les commandes directes `mmdc`, `dot`, `pandoc` et `xelatex` sans lancer `--help`.
 
       ## Documentation Red Hat
