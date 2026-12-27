@@ -6,6 +6,7 @@
 {% set _subagent_model = (openclaw_subagent_model | default('') | trim) %}
 {% set _sandbox_enabled = (openclaw_sandbox_ssh_enabled | default(false) | bool) %}
 {% set _sandbox_port = (openclaw_sandbox_ssh_port | default(2222) | int) %}
+{% set _sandbox_also_allow = (openclaw_sandbox_tools_also_allow | default([])) %}
 {% set _allow_bundled = (openclaw_skills_allow_bundled | default([])) %}
 {% set _disabled_skills = (openclaw_skills_disabled | default([])) %}
 {% set _allow_archives = (openclaw_skills_allow_uploaded_archives | default(false) | bool) %}
@@ -95,6 +96,9 @@
 {%   set _ = _cfg['agents']['defaults'].update({'subagents': {'model': _subagent_model} }) %}
 {% endif %}
 {% if _sandbox_enabled %}
+{%   if (_sandbox_also_allow | length) > 0 %}
+{%     set _ = _cfg['tools'].update({'sandbox': {'tools': {'alsoAllow': _sandbox_also_allow} } }) %}
+{%   endif %}
 {%   set _ = _cfg['agents']['defaults'].update({
        'sandbox': {
          'mode': 'all',

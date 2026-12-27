@@ -16,6 +16,8 @@ openclaw_subagent_model: "{{ vault_openclaw_subagent_model | default('') }}"
 # Isolation exécution S1 (sidecar sandbox SSH sans secrets)
 openclaw_sandbox_ssh_enabled: false
 openclaw_sandbox_ssh_port: 2222
+openclaw_sandbox_tools_also_allow:
+  - "bundle-mcp"
 openclaw_sandbox_client_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-client-key"
 openclaw_sandbox_host_key_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-sandbox-host-key"
 
