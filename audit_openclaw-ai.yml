@@ -89,30 +89,25 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
+            echo "=== openclaw agent (live gateway) MCP tool check ==="
+            podman exec servideo-agent-internet-only-openclaw-agent openclaw agent --agent main --message "Liste exactement tous les noms d'outils commençant par searxng, rhokp, ou tool_search dont tu disposes dans ton schéma d'outils. Ne lance aucune commande, réponds uniquement par la liste ou AUCUN." --json 2>&1 | head -c 4000 || true
+            echo ""
             podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
             import pathlib
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            for fname, term, span in [
-                ('tool-schema-projection-B9L3KtZf.mjs', 'filterRuntimeCompatibleTools', 2500),
-                ('tool-policy-pipeline-Dg3xEiNf.mjs', 'applyToolPolicyPipeline', 2500),
-                ('attempt-CE97EuoS.mjs', 'toolSearchControlsEnabledForRun', 2000),
-                ('tool-surface-bridge-DWGa53NC.mjs', None, 3500),
-            ]:
-                p = dist / fname
-                if not p.exists():
-                    print('MISSING:', fname)
-                    continue
-                txt = p.read_text('utf-8', 'replace')
-                if term is None:
-                    print(f'=== {fname} (len={len(txt)}) ===')
-                    print(txt[:span])
-                else:
-                    pos = txt.find(term)
-                    print(f'=== {fname} [{term} @{pos}] ===')
-                    print(txt[max(0, pos - 400):pos + span] if pos != -1 else 'NOT FOUND')
+            p = dist / 'attempt-CE97EuoS.mjs'
+            t = p.read_text('utf-8', 'replace')
+            for term in ['applyToolSearchCatalog', 'toolSearchControlsEnabled']:
+                pos = t.find(term)
+                print(f'=== attempt-CE97EuoS.mjs [{term} @{pos}] ===')
+                print(t[max(0, pos - 300):pos + 1200] if pos != -1 else 'NOT FOUND')
+            p2 = dist / 'tool-policy-qv2D35HJ.mjs'
+            if p2.exists():
+                t2 = p2.read_text('utf-8', 'replace')
+                pos2 = t2.find('filterToolsByPolicy')
+                print(f'=== tool-policy-qv2D35HJ.mjs [filterToolsByPolicy @{pos2}] ===')
+                print(t2[max(0, pos2 - 200):pos2 + 1200] if pos2 != -1 else t2[:1500])
             PYEOF
-            echo "=== openclaw agent --local MCP tool check ==="
-            podman exec servideo-agent-internet-only-openclaw-agent openclaw agent --agent main --local --message "Liste exactement tous les outils commençant par searxng ou rhokp dont tu disposes dans ton schéma d'outils. Ne lance aucune commande, réponds uniquement par la liste ou AUCUN." --json 2>&1 | head -c 4000 || true
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
