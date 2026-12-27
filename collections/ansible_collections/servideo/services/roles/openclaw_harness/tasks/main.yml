@@ -165,6 +165,9 @@
     block: |
       ## Skills (`skills_read`)
       - Pour charger les instructions d'un skill avec `skills_read`, passer uniquement `name` (omettre `relativePath`, les skills sandbox sont instruction-only).
+
+      ## Fichiers générés (`.pdf`, `.png`, `.svg`)
+      - Pour qu'un fichier généré dans le workspace soit directement cliquable/téléchargeable dans le chat Control UI, émettre une ligne dédiée `MEDIA:<chemin_relatif_au_workspace>` (sans autre texte sur cette ligne).
   become: true
   become_user: "{{ service_user }}"
   when:
