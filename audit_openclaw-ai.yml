@@ -89,27 +89,16 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            echo "=== openclaw agent systemPromptReport.tools ==="
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Réponds uniquement OK." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}).get(\"meta\",{}).get(\"systemPromptReport\",{}); print(json.dumps({\"tools\": r.get(\"tools\"), \"sandbox\": r.get(\"sandbox\")}, indent=2))"' 2>&1 || true
             podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-            import json, pathlib
-            cfg = json.loads(pathlib.Path('/home/agent/.openclaw/openclaw.json').read_text())
-            print('=== openclaw.json agents.defaults.sandbox ===')
-            print(json.dumps((cfg.get('agents') or {}).get('defaults', {}).get('sandbox'), indent=2))
+            import pathlib
             dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
-            for fname, term, span in [
-                ('tool-policy-qv2D35HJ.mjs', 'DEFAULT_PLUGIN_TOOLS_ALLOWLIST_ENTRY', 3000),
-                ('conversation-capability-profile-CzAF2Tqn.mjs', 'resolveConversationToolPolicies', 3000),
-                ('tool-policy-pipeline-Dg3xEiNf.mjs', 'buildDefaultToolPolicyPipelineSteps', 2000),
-            ]:
-                p = dist / fname
-                if not p.exists():
-                    print('MISSING:', fname)
-                    continue
-                t = p.read_text('utf-8', 'replace')
-                pos = t.find(term)
-                print(f'=== {fname} [{term} @{pos}] ===')
-                print(t[max(0, pos - 200):pos + span] if pos != -1 else t[:2000])
+            for term in ['DEFAULT_TOOL_ALLOW', 'prepareSandboxSessionTools', 'resolveSandboxToolPolicy']:
+                print(f'=== grep {term} ===')
+                for f in sorted(dist.glob('*.mjs')):
+                    t = f.read_text('utf-8', 'replace')
+                    pos = t.find(term)
+                    if pos != -1:
+                        print(f.name, ':', t[max(0, pos - 200):pos + 900])
             PYEOF
         - name: "agent_logs"
           cmd: >-
