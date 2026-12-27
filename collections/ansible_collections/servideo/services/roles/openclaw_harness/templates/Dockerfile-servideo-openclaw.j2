@@ -79,9 +79,9 @@ RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
       '            continue' \
       '        transport = srv.get("transport", "streamable_http")' \
       '        if transport == "streamable_http":' \
-      '            entry = {"url": srv["url"], "transport": "streamable-http"}' \
-      '            if srv.get("headers"):' \
-      '                entry["headers"] = srv["headers"]' \
+      '            headers = dict(srv.get("headers") or {})' \
+      '            headers.setdefault("Accept", "application/json, text/event-stream")' \
+      '            entry = {"url": srv["url"], "transport": "streamable-http", "headers": headers}' \
       '        elif transport == "stdio":' \
       '            entry = {"command": srv["command"], "args": srv.get("args", [])}' \
       '            if srv.get("env"):' \
