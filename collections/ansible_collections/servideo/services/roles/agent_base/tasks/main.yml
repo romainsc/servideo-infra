@@ -72,7 +72,7 @@
         lv_mountpoint: "{{ agent_user_data.home }}/workspaces"
         lv_owner: "{{ service_user }}"
         lv_group: "{{ service_user }}"
-        lv_mode: "0770"
+        lv_mode: "{{ agent_workspaces_lv_mode | default('0770') }}"
         lv_selinux_type: "container_file_t"
       when: agent_manage_workspaces_lv | bool
 

@@ -133,6 +133,7 @@ agent_ssh_known_hosts: ""
 agent_lv_vg: "vg.vm"
 agent_manage_workspaces_lv: true
 agent_workspaces_lv_size: "30g"
+agent_workspaces_lv_mode: "0770"
 agent_manage_containers_lv: true
 agent_containers_lv_size: "20g"
 

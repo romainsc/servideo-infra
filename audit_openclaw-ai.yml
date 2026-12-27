@@ -78,7 +78,7 @@
             -o StrictHostKeyChecking=yes
             -o BatchMode=yes
             -p 2222 agent@127.0.0.1
-            'id && which pandoc xelatex mmdc gh git summarize blogwatcher && test -d /home/agent/workspaces/openclaw && stat -c "%a %u:%g" /home/agent/workspaces/openclaw && test -w /home/agent/workspaces/openclaw && echo "workspaces_rw=OK" && test ! -e /home/agent/.openclaw/openclaw.json && test ! -e /home/agent/.secrets/config && echo "S1_isolation=OK"' 2>&1 || true
+            'id && which pandoc xelatex mmdc gh git summarize blogwatcher && stat -c "%n %a %u:%g" /home/agent/workspaces /home/agent/workspaces/openclaw && test -w /home/agent/workspaces/openclaw && echo "workspaces_rw=OK" && test ! -e /home/agent/.openclaw/openclaw.json && test ! -e /home/agent/.secrets/config && echo "S1_isolation=OK"' 2>&1 || true
         - name: "gateway_rhokp_and_searxng_http"
           cmd: >-
             podman exec servideo-agent-internet-only-openclaw-agent sh -c '
