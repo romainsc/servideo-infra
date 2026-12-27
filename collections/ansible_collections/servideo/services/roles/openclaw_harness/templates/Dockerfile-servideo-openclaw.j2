@@ -34,6 +34,19 @@ RUN set -eu{% if openclaw_install_summarize | default(true) | bool %} && \
     /usr/local/bin/blogwatcher --help >/dev/null{% endif %}
 {% endif %}
 
+{% if openclaw_install_brave_plugin | default(true) | bool %}
+# 1c. Plugin officiel @openclaw/brave-plugin aligné sur la version OpenClaw installée
+RUN set -eu && \
+    OPENCLAW_VER="$(/usr/local/bin/node -p "require('/usr/local/lib/nodejs/lib/node_modules/openclaw/package.json').version")" && \
+    test -n "${OPENCLAW_VER}" && \
+    mkdir -p /opt/openclaw-plugins && \
+    /usr/local/bin/npm install --prefix /opt/openclaw-plugins --omit=dev --ignore-scripts "@openclaw/brave-plugin@${OPENCLAW_VER}" && \
+    /usr/local/bin/npm cache clean --force && \
+    chown -R {{ agent_container_uid | default(1001) }}:0 /opt/openclaw-plugins && \
+    chmod -R u+rX,go-w,go+rX /opt/openclaw-plugins && \
+    test -f /opt/openclaw-plugins/node_modules/@openclaw/brave-plugin/openclaw.plugin.json
+{% endif %}
+
 # 2. Script de projection (stdlib Python uniquement) : AGENTS.md + openclaw.json + mcp.servers
 RUN mkdir -p /usr/local/libexec/servideo /etc/servideo/entrypoint.d && \
     printf '%s\n' \
