@@ -88,26 +88,27 @@
             echo "searxng_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18081/mcp" || echo ERR)";
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
-          cmd: >-
-            podman exec servideo-agent-internet-only-openclaw-agent python3 -c
-            "import json, pathlib, urllib.request;
-            cfg=json.loads(pathlib.Path('/home/agent/.openclaw/openclaw.json').read_text());
-            srvs=cfg.get('mcp',{}).get('servers',{});
-            print('=== mcp.servers (sanitized) ===');
-            print(json.dumps({k:{'url':v.get('url'),'transport':v.get('transport'),'header_keys':sorted(list((v.get('headers') or {}).keys()))} for k,v in srvs.items()}, indent=2));
-            init_payload=json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2024-11-05','capabilities':{},'clientInfo':{'name':'audit','version':'1.0'} } }).encode();
-            for name in ('rhokp','searxng'):
-              s=srvs.get(name,{});
-              hdrs={'Content-Type':'application/json','Accept':'application/json, text/event-stream'};
-              if 'Authorization' in (s.get('headers') or {}): hdrs['Authorization']=s['headers']['Authorization'];
-              req=urllib.request.Request(s['url'], data=init_payload, headers=hdrs, method='POST');
-              try:
-                with urllib.request.urlopen(req, timeout=8) as r:
-                  print(name, 'initialize HTTP', r.status, r.read().decode('utf-8','replace')[:240]);
-              except Exception as e:
-                print(name, 'initialize ERR', type(e).__name__, str(e)[:200])" &&
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c
-            'openclaw plugins list 2>&1 | head -n 40 || true'
+          cmd: |
+            podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
+            import json, pathlib, urllib.request
+            cfg = json.loads(pathlib.Path('/home/agent/.openclaw/openclaw.json').read_text())
+            srvs = cfg.get('mcp', {}).get('servers', {})
+            print('=== mcp.servers (sanitized) ===')
+            print(json.dumps({k: {'url': v.get('url'), 'transport': v.get('transport'), 'header_keys': sorted(list((v.get('headers') or {}).keys()))} for k, v in srvs.items()}, indent=2))
+            init_payload = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'audit', 'version': '1.0'} } }).encode()
+            for name in ('rhokp', 'searxng'):
+                s = srvs.get(name, {})
+                hdrs = {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'}
+                if 'Authorization' in (s.get('headers') or {}):
+                    hdrs['Authorization'] = s['headers']['Authorization']
+                req = urllib.request.Request(s['url'], data=init_payload, headers=hdrs, method='POST')
+                try:
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        print(name, 'initialize HTTP', r.status, r.read().decode('utf-8', 'replace')[:240])
+                except Exception as e:
+                    print(name, 'initialize ERR', type(e).__name__, str(e)[:200])
+            PYEOF
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw plugins list 2>&1 | head -n 40 || true'
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
