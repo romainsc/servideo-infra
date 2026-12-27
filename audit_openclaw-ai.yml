@@ -89,8 +89,22 @@
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |
-            echo "=== openclaw agent systemPromptReport.tools (names) ==="
-            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Liste exactement tous les noms d'\''outils commençant par searxng ou rhokp dont tu disposes. Réponds uniquement par la liste." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}); m=r.get(\"meta\",{}).get(\"systemPromptReport\",{}); print(\"reply=\", [p.get(\"text\") for p in r.get(\"payloads\",[])]); print(\"tools=\", [e.get(\"name\") for e in (m.get(\"tools\",{}).get(\"entries\") or [])])"' 2>&1 || true
+            echo "=== openclaw sessions ==="
+            podman exec servideo-agent-internet-only-openclaw-agent openclaw sessions --json 2>&1 | head -c 4000 || true
+            echo ""
+            echo "=== openclaw state files ==="
+            podman exec servideo-agent-internet-only-openclaw-agent find /home/agent/.openclaw -maxdepth 4 -not -path '*/sandbox-skills*' 2>&1 | head -n 60 || true
+            podman exec -i servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
+            import pathlib
+            dist = pathlib.Path('/usr/local/lib/nodejs/lib/node_modules/openclaw/dist')
+            for term in ['current tool policy does not allow it', 'Retained research', 'deep-research', 'deepResearch']:
+                print(f'=== grep {term} ===')
+                for f in sorted(dist.glob('*.mjs')):
+                    t = f.read_text('utf-8', 'replace')
+                    pos = t.find(term)
+                    if pos != -1:
+                        print(f.name, ':', t[max(0, pos - 300):pos + 600])
+            PYEOF
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
