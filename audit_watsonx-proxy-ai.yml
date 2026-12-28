@@ -166,10 +166,17 @@
             },
             stream=True,
         )
-        print(f"chat_stream_tools_http={ts}")
+        print(f"chat_stream_tools_http={ts} total_lines={len(tl) if isinstance(tl, list) else 0}")
         if isinstance(tl, list):
-            for idx, line in enumerate(tl[:15]):
-                print(f"  tool_sse[{idx}]={line[:300]}")
+            for idx, line in enumerate(tl):
+                if line == "data: [DONE]":
+                    print(f"  tool_sse[{idx}]=DONE")
+                else:
+                    try:
+                        obj = json.loads(line[len("data: "):])
+                        print(f"  tool_sse[{idx}]={json.dumps(obj.get('choices'), ensure_ascii=False)}")
+                    except Exception:
+                        print(f"  tool_sse[{idx}]={line[:300]}")
         else:
             print(f"  tool_err={str(tl)[:300]}")
         PYEOF
