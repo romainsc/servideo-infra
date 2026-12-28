@@ -179,6 +179,42 @@
     - _openclaw_user_data is defined
     - _openclaw_user_data.home is defined
 
+- name: Vérifier la présence du token watsonx-proxy sur le contrôleur
+  ansible.builtin.stat:
+    path: "{{ openclaw_watsonx_proxy_token_file }}"
+  delegate_to: localhost
+  become: false
+  register: _openclaw_watsonx_token_stat
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_watsonx_enabled | default(false) | bool
+    - (openclaw_watsonx_proxy_token | default('') | trim | length) == 0
+
+- name: Valider la présence du token watsonx-proxy mutualisé
+  ansible.builtin.assert:
+    that:
+      - _openclaw_watsonx_token_stat.stat.exists
+    fail_msg: >-
+      Token Bearer watsonx-proxy introuvable sur le contrôleur ({{ openclaw_watsonx_proxy_token_file }}).
+      Déployer d'abord watsonx-proxy-ai.yml ou définir vault_watsonx_proxy_token.
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_watsonx_enabled | default(false) | bool
+    - (openclaw_watsonx_proxy_token | default('') | trim | length) == 0
+
+- name: Consolider le token watsonx-proxy pour openclaw.json
+  ansible.builtin.set_fact:
+    _openclaw_watsonx_proxy_token: >-
+      {{
+        (openclaw_watsonx_proxy_token | trim)
+        if (openclaw_watsonx_proxy_token | default('') | trim | length) > 0
+        else (lookup('file', openclaw_watsonx_proxy_token_file) | trim)
+      }}
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_watsonx_enabled | default(false) | bool
+  no_log: true
+
 - name: Préparer les fichiers secrets de configuration openclaw
   ansible.builtin.set_fact:
     _openclaw_secret_files: >-

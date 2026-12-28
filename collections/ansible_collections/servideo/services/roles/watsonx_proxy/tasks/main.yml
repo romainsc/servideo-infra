@@ -1,0 +1,167 @@
+---
+# Rôle servideo-watsonx-proxy (E6.08 — Option B) :
+# - Provisionne le pod mutualisé servideo-watsonx-proxy sur servideo-int0 (10.254.0.1:18082)
+# - Conserve WATSONX_APIKEY et WATSONX_PROJECT_ID exclusivement dans ce pod
+# - Génère automatiquement watsonx-proxy-token sur le contrôleur (hors Git) si non fourni par Vault
+
+- name: Préparer l'environnement de servideo-watsonx-proxy
+  when: service_state == "present"
+  block:
+    - name: Valider la présence des identifiants watsonx.ai dans Vault
+      ansible.builtin.assert:
+        that:
+          - (vault_watsonx_api_key | default('') | trim | length) > 0
+          - (vault_watsonx_project_id | default('') | trim | length) > 0
+        fail_msg: >-
+          Définir vault_watsonx_api_key et vault_watsonx_project_id dans ../vault_chiffre.yaml
+          avant de déployer servideo-watsonx-proxy.
+      no_log: true
+
+    - name: Générer le token Bearer local watsonx-proxy sur le contrôleur s'il est absent et non fourni par Vault
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        python3 -c 'import secrets; print(secrets.token_hex(32))' > "{{ watsonx_proxy_token_file }}"
+      args:
+        creates: "{{ watsonx_proxy_token_file }}"
+      when: (vault_watsonx_proxy_token | default('') | trim | length) == 0
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Consolider les secrets et le script du micro-proxy watsonx.ai
+      ansible.builtin.set_fact:
+        _watsonx_proxy_token: >-
+          {{
+            (vault_watsonx_proxy_token | trim)
+            if (vault_watsonx_proxy_token | default('') | trim | length) > 0
+            else (lookup('file', watsonx_proxy_token_file) | trim)
+          }}
+        _watsonx_proxy_script_b64: "{{ lookup('file', role_path ~ '/files/watsonx_proxy-ai.py') | b64encode }}"
+      no_log: true
+
+    - name: Assurer l'interface dummy locale servideo-int0 (10.254.0.1/32) pour l'accès inter-pods
+      ansible.builtin.shell: |
+        set -eu
+        if ! nmcli -t -f NAME connection show | grep -qx 'servideo-int0'; then
+          nmcli connection add type dummy ifname servideo-int0 con-name servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          echo "CHANGED"
+        elif ! ip -4 addr show dev servideo-int0 2>/dev/null | grep -q '10.254.0.1/32'; then
+          nmcli connection modify servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          nmcli connection up servideo-int0
+          echo "CHANGED"
+        fi
+      become: true
+      register: _watsonx_proxy_dummy_iface
+      changed_when: "'CHANGED' in _watsonx_proxy_dummy_iface.stdout"
+
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: watsonx_proxy_user_data
+
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ watsonx_proxy_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer l'arborescence ~/.local/share pour le LV conteneurs
+      ansible.builtin.file:
+        path: "{{ watsonx_proxy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - ".local"
+        - ".local/share"
+      become: true
+      become_user: "{{ service_user }}"
+      when: watsonx_proxy_manage_containers_lv | bool
+
+    - name: Provisionner le LV RAID1 pour le stockage Podman de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ watsonx_proxy_lv_vg }}"
+        lv_name: "{{ service_user }}_containers"
+        lv_size: "{{ watsonx_proxy_containers_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ watsonx_proxy_user_data.home }}/.local/share/containers"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0700"
+        lv_selinux_type: ""
+      when: watsonx_proxy_manage_containers_lv | bool
+
+    - name: Créer les répertoires de secrets watsonx-proxy
+      ansible.builtin.file:
+        path: "{{ watsonx_proxy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop:
+        - "secrets"
+        - "secrets/watsonx"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Construire la configuration watsonx-proxy.json
+      ansible.builtin.set_fact:
+        _watsonx_proxy_cfg:
+          api_key: "{{ vault_watsonx_api_key | trim }}"
+          project_id: "{{ vault_watsonx_project_id | trim }}"
+          region: "{{ watsonx_proxy_region }}"
+          api_version: "{{ watsonx_proxy_api_version }}"
+          proxy_token: "{{ _watsonx_proxy_token }}"
+          allowed_model_prefixes: "{{ watsonx_proxy_allowed_model_prefixes }}"
+          default_models: "{{ watsonx_proxy_default_models }}"
+          listen_host: "0.0.0.0"
+          listen_port: "{{ watsonx_proxy_port | int }}"
+          iam_url: "https://iam.cloud.ibm.com/identity/token"
+          iam_refresh_margin_seconds: "{{ watsonx_proxy_iam_refresh_margin_seconds | int }}"
+          upstream_timeout_seconds: "{{ watsonx_proxy_upstream_timeout_seconds | int }}"
+          models_cache_ttl_seconds: "{{ watsonx_proxy_models_cache_ttl_seconds | int }}"
+      no_log: true
+
+    - name: Déployer watsonx-proxy.json
+      ansible.builtin.copy:
+        content: "{{ _watsonx_proxy_cfg | to_nice_json }}\n"
+        dest: "{{ watsonx_proxy_user_data.home }}/secrets/watsonx/watsonx-proxy.json"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _watsonx_proxy_cfg_copy
+      no_log: true
+
+    - name: Poser le contexte SELinux container_file_t sur secrets
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ watsonx_proxy_user_data.home }}/secrets(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ watsonx_proxy_user_data.home }}/secrets(/.*)?"
+      become: true
+      changed_when: false
+
+    - name: Appliquer restorecon sur secrets
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ watsonx_proxy_user_data.home }}/secrets"
+      become: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service
+  vars:
+    service_restart_requested: >-
+      {{
+        (
+          _watsonx_proxy_cfg_copy is defined
+          and (_watsonx_proxy_cfg_copy.changed | default(false) | bool)
+        )
+      }}

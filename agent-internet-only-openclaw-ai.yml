@@ -6,6 +6,7 @@
     service_state: "present"
     agent_vpn_enabled: false
     openclaw_sandbox_ssh_enabled: true
+    openclaw_watsonx_enabled: true
     openclaw_model: "{{ vault_openclaw_model | default('baseten/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B') }}"
     openclaw_model_fallbacks: >-
       {{
@@ -43,6 +44,7 @@
       - Le panneau et l'outil `deep_research` (`engine: "portable"`) sont activés avec `web_search` (Brave API) et `web_fetch` (politique SSRF stricte sans accès au réseau privé).
       - Priorité Red Hat : trois serveurs MCP RHOKP 1.0 mutualisés (`10.254.0.1:18080`) sont disponibles (`rhokp`, `rhokp-security`, `rhokp-product`) : pour toute question technique Red Hat (RHEL, Podman, OpenShift, Ansible, CVE, cycle de vie), interroger en priorité `rhokp*` avant toute recherche web externe et consulter le skill `redhat-rhokp-docs` (usage interne EULA strict, zéro republication publique).
       - Stratégie modèles N1–3 ZDR : orchestrateur principal `Super VL 120B` (`baseten` → `nebius` EU → `openrouter` → `deepinfra`), sous-agents rapides/éco (`sessions_spawn`) sur `Nemotron 3.5 Lightning` (`fireworks` → `deepinfra` → `openrouter`, idéal pour résumer des pages web non fiables), escalade raisonnement lourd sur `Nemotron 3 Ultra 550B`.
+      - IBM watsonx.ai (`eu-de`, `E6.08`) : `watsonx/ibm/granite-4-h-small` disponible à la demande via le pod mutualisé `servideo-watsonx-proxy` (`10.254.0.1:18082/v1`) — sélection manuelle uniquement (hors primaire/fallbacks pour préserver le quota Lite `300k tok/mois`, évaluation/PoC uniquement).
       - Exécution isolée (`S1`) : toutes les commandes shell et outils (`pandoc`, `xelatex`, `mmdc`, `graphviz`, `git`, `gh`, `summarize`, `blogwatcher`) s'exécutent dans le sidecar `sandbox` sans secrets (`workspaces` uniquement). Consulter le skill `servideo-doc-artifacts` pour les commandes directes et rendre automatiquement cliquable tout fichier `.png`/`.svg`/`.pdf`/`.html` généré en terminant la réponse par une ligne de texte brut `MEDIA:<chemin_relatif>` par fichier (jamais en `toolCall`, sans demander confirmation).
       - Extraction & veille (`ZDR`) : utiliser `summarize --extract` (extraction pure sans appel LLM externe non-ZDR ; réaliser la synthèse via le modèle OpenClaw N1–3 ZDR) et `blogwatcher` pour le suivi local de flux RSS/Atom.
       - Pour tout appel à un endpoint LLM externe, respecter le référentiel ZDR (`docs/reference-modeles-endpoints-zdr.md`, aucune fuite de données hors périmètre).
@@ -72,10 +74,19 @@
         mode: '0700'
       become: true
 
-    - name: Cloisonner servideo-int0 (10.254.0.1) pour agentweboc aux seuls ports 18080, 18081 et 18789 (S3)
+    - name: Cloisonner servideo-int0 (10.254.0.1) pour agentweboc aux seuls ports 18080, 18081, 18082 et 18789 (S3)
       ansible.builtin.shell: |
         set -eu
         changed=0
+        old_rule="-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -p tcp -m multiport --dports 18080,18081,18789 -j ACCEPT"
+        if firewall-cmd --direct --query-rule ipv4 filter OUTPUT 1 $old_rule >/dev/null 2>&1; then
+          firewall-cmd --direct --remove-rule ipv4 filter OUTPUT 1 $old_rule
+          changed=1
+        fi
+        if firewall-cmd --permanent --direct --query-rule ipv4 filter OUTPUT 1 $old_rule >/dev/null 2>&1; then
+          firewall-cmd --permanent --direct --remove-rule ipv4 filter OUTPUT 1 $old_rule
+          changed=1
+        fi
         if ! firewall-cmd --direct --query-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }} >/dev/null 2>&1; then
           firewall-cmd --direct --add-rule ipv4 filter OUTPUT {{ item.prio }} {{ item.rule }}
           changed=1
@@ -90,8 +101,8 @@
           label: "int0_established"
           rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
         - prio: 1
-          label: "int0_allow_18080_18081_18789"
-          rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -p tcp -m multiport --dports 18080,18081,18789 -j ACCEPT"
+          label: "int0_allow_18080_18081_18082_18789"
+          rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -p tcp -m multiport --dports 18080,18081,18082,18789 -j ACCEPT"
         - prio: 2
           label: "int0_reject_others"
           rule: "-m owner --uid-owner {{ _agentweboc_user.uid }} -d 10.254.0.1/32 -j REJECT"

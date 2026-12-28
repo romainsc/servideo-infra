@@ -69,7 +69,8 @@
             podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw mcp list 2>&1 || true &&
             podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw mcp status --verbose 2>&1 || true &&
             podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw mcp doctor searxng --probe 2>&1 || true &&
-            podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw mcp doctor rhokp --probe 2>&1 || true
+            podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw mcp doctor rhokp --probe 2>&1 || true &&
+            podman exec servideo-agent-internet-only-openclaw-agent /usr/local/bin/openclaw models list 2>&1 || true
         - name: "openclaw_skills_inventory"
           cmd: >-
             podman exec servideo-agent-internet-only-openclaw-agent sh -c
@@ -99,6 +100,7 @@
             echo "gateway_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18789/" || echo ERR)";
             echo "rhokp_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18080/mcp" || echo ERR)";
             echo "searxng_int0_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18081/mcp" || echo ERR)";
+            echo "watsonx_int0_healthz=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" "http://10.254.0.1:18082/healthz" || echo ERR)";
             echo "int0_blocked_19999=$(curl -sS -m 3 -o /dev/null -w "%{http_code}" "http://10.254.0.1:19999/" || echo BLOCKED)"'
         - name: "openclaw_mcp_runtime_diag"
           cmd: |

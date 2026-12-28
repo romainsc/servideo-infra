@@ -1,0 +1,3 @@
+- hosts: hetzners
+  roles:
+    - servideo.services.watsonx_proxy

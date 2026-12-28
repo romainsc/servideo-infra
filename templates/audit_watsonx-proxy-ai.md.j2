@@ -1,0 +1,36 @@
+# Audit E6.08 — `servideo-watsonx-proxy` (`{{ inventory_hostname }}`)
+
+## Santé (`GET /healthz`)
+
+- HTTP status : `{{ _wx_healthz.status | default('N/A') }}`
+- Réponse : `{{ _wx_healthz.json | default({}) }}`
+
+## Pod, SELinux et logs (rc={{ _audit_wx_pod.rc | default('N/A') }})
+
+```text
+{{ _audit_wx_pod.stdout | default('') }}
+{% if (_audit_wx_pod.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ _audit_wx_pod.stderr }}
+{% endif %}
+```
+
+## Isolation `S1` depuis `agentweboc` `sandbox` (rc={{ _audit_wx_sandbox.rc | default('N/A') }})
+
+```text
+{{ _audit_wx_sandbox.stdout | default('') }}
+{% if (_audit_wx_sandbox.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ _audit_wx_sandbox.stderr }}
+{% endif %}
+```
+
+## Tests fonctionnels depuis `agentweboc` `agent` (rc={{ _audit_wx_e2e.rc | default('N/A') }})
+
+```text
+{{ _audit_wx_e2e.stdout | default('') }}
+{% if (_audit_wx_e2e.stderr | default('') | length) > 0 %}
+--- STDERR ---
+{{ _audit_wx_e2e.stderr }}
+{% endif %}
+```

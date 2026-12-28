@@ -1,0 +1,49 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "watsonxproxy"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+service_systemd_name: "servideo-watsonx-proxy"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Stockage LVM RAID1 via servideo.pinfra.extra_lv
+watsonx_proxy_lv_vg: "vg.vm"
+watsonx_proxy_containers_lv_size: "2g"
+watsonx_proxy_manage_containers_lv: true
+
+# Image de base UBI 10 minimal (stdlib Python uniquement, TLS FIPS natif)
+watsonx_proxy_base_image: "registry.access.redhat.com/ubi10/ubi-minimal:latest"
+watsonx_proxy_dnf_disable_subman: true
+watsonx_proxy_container_uid: 1001
+
+# Écoute locale exclusive sur servideo-int0 (10.254.0.1)
+watsonx_proxy_port: 18082
+
+# Paramètres upstream IBM watsonx.ai
+watsonx_proxy_region: "{{ vault_watsonx_region | default('eu-de') }}"
+watsonx_proxy_api_version: "2026-09-25"
+watsonx_proxy_allowed_model_prefixes:
+  - "ibm/granite-4"
+watsonx_proxy_default_models:
+  - "ibm/granite-4-h-small"
+watsonx_proxy_iam_refresh_margin_seconds: 300
+watsonx_proxy_upstream_timeout_seconds: 180
+watsonx_proxy_models_cache_ttl_seconds: 3600
+
+# Token Bearer local auto-généré sur le contrôleur (hors Git) ou surchargé par Vault
+watsonx_proxy_token_file: "{{ playbook_dir }}/../../watsonx-proxy-token"
+
+# Contrat servideo.pod.service
+build_basedir: "/tmp/"
+builddir: "build-{{ service_user }}"
+container_build_nocache: false
+container_images_to_pull: []
+container_images_to_build:
+  - "servideo-watsonx-proxy"
+runtime_directories: []
+port_mapping: []
+authenticated_registries:
+  - registry: "registry.redhat.io"
+    username: "{{ redhat_portal_username }}"
+    password: "{{ redhat_portal_password }}"

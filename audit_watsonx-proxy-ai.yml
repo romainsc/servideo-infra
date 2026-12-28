@@ -1,0 +1,156 @@
+---
+# Audit 100 % lecture seule E6.08 : pod mutualisé servideo-watsonx-proxy + isolation S1/allowlist N1-3.
+# Aucune modification système ; aucun secret affiché ni écrit dans le rapport.
+
+- name: Audit lecture seule servideo-watsonx-proxy (E6.08)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-watsonx-proxy-{{ inventory_hostname }}.md"
+    watsonx_proxy_token_file: "{{ playbook_dir }}/../../watsonx-proxy-token"
+
+  tasks:
+    - name: Lire le token watsonx-proxy depuis Vault ou le fichier contrôleur
+      ansible.builtin.set_fact:
+        _audit_wx_token: >-
+          {{
+            (vault_watsonx_proxy_token | trim)
+            if (vault_watsonx_proxy_token | default('') | trim | length) > 0
+            else (lookup('file', watsonx_proxy_token_file) | trim)
+          }}
+      no_log: true
+
+    - name: Récupérer les UID des comptes watsonxproxy et agentweboc
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ item }}"
+      loop:
+        - watsonxproxy
+        - agentweboc
+      register: _audit_passwd
+      changed_when: false
+
+    - name: Construire la table UID par compte
+      ansible.builtin.set_fact:
+        _audit_uids: >-
+          {{
+            _audit_uids | default({})
+            | combine({item.item: (item.stdout.split(':'))[2]})
+          }}
+      loop: "{{ _audit_passwd.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Attendre que servideo-watsonx-proxy réponde sur 10.254.0.1:18082/healthz
+      ansible.builtin.uri:
+        url: "http://10.254.0.1:18082/healthz"
+        status_code: 200
+        timeout: 5
+      register: _wx_healthz
+      until: _wx_healthz.status == 200
+      retries: 15
+      delay: 2
+      failed_when: false
+
+    - name: Vérifier l'état, les labels SELinux et les logs du pod servideo-watsonx-proxy
+      ansible.builtin.shell: |
+        podman pod ps && echo '---' && podman ps -a && echo '---' &&
+        podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}' servideo-watsonx-proxy-watsonx-proxy &&
+        echo '--- logs ---' &&
+        podman logs --tail 20 servideo-watsonx-proxy-watsonx-proxy 2>&1
+      become: true
+      become_user: watsonxproxy
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids['watsonxproxy'] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids['watsonxproxy'] }}/bus"
+      register: _audit_wx_pod
+      changed_when: false
+      failed_when: false
+
+    - name: Vérifier l'isolation S1 depuis le sidecar sandbox de agentweboc
+      ansible.builtin.shell: |
+        podman exec servideo-agent-internet-only-openclaw-agent ssh \
+          -i /home/agent/.ssh-sandbox/id_ecdsa_sandbox \
+          -o UserKnownHostsFile=/home/agent/.ssh-sandbox/known_hosts \
+          -o StrictHostKeyChecking=yes \
+          -o BatchMode=yes \
+          -p 2222 agent@127.0.0.1 \
+          'echo "sandbox_models_no_auth_http=$(curl -sS -m 5 -o /dev/null -w "%{http_code}" http://10.254.0.1:18082/v1/models)"; env | grep -i "^WATSONX" >/dev/null && echo "sandbox_watsonx_env=LEAK" || echo "sandbox_watsonx_env=ABSENT"'
+      become: true
+      become_user: agentweboc
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids['agentweboc'] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids['agentweboc'] }}/bus"
+      register: _audit_wx_sandbox
+      changed_when: false
+      failed_when: false
+
+    - name: Tester les routes authentifiées, l'allowlist N1-3, le mode sync et le streaming SSE depuis agentweboc
+      ansible.builtin.shell: |
+        podman exec -i -e WX_TOKEN="{{ _audit_wx_token }}" servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
+        import http.client, json, os
+
+        tok = os.environ["WX_TOKEN"]
+        hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+
+        def call(method, path, body=None, stream=False):
+            c = http.client.HTTPConnection("10.254.0.1", 18082, timeout=60)
+            raw = json.dumps(body).encode("utf-8") if body is not None else None
+            c.request(method, path, body=raw, headers=hdrs)
+            r = c.getresponse()
+            if stream and r.status == 200:
+                lines = []
+                while True:
+                    line = r.fp.readline()
+                    if not line:
+                        break
+                    txt = line.decode("utf-8", errors="replace").strip()
+                    if txt.startswith("data:"):
+                        lines.append(txt)
+                c.close()
+                return r.status, lines
+            data = r.read().decode("utf-8", errors="replace")
+            status = r.status
+            c.close()
+            return status, data
+
+        ms, md = call("GET", "/v1/models")
+        models = [m.get("id") for m in json.loads(md).get("data", [])] if ms == 200 else md[:200]
+        print(f"models_http={ms} models={models}")
+
+        bs, bd = call("POST", "/v1/chat/completions", {"model": "meta-llama/llama-3-3-70b-instruct", "messages": [{"role": "user", "content": "hi"}]})
+        print(f"allowlist_reject_http={bs}")
+
+        cs, cd = call("POST", "/v1/chat/completions", {"model": "ibm/granite-4-h-small", "messages": [{"role": "user", "content": "Reply with only: OK"}], "max_completion_tokens": 16})
+        excerpt = ""
+        if cs == 200:
+            parsed = json.loads(cd)
+            excerpt = str(parsed.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()[:80]
+        print(f"chat_sync_http={cs} excerpt={excerpt!r}")
+
+        ss, sl = call("POST", "/v1/chat/completions", {"model": "ibm/granite-4-h-small", "stream": True, "messages": [{"role": "user", "content": "Reply with only: OK"}], "max_completion_tokens": 16}, stream=True)
+        done_ok = isinstance(sl, list) and any(x == "data: [DONE]" for x in sl)
+        chunk_count = len([x for x in sl if x != "data: [DONE]"]) if isinstance(sl, list) else 0
+        print(f"chat_stream_http={ss} chunks={chunk_count} done={done_ok}")
+        PYEOF
+      become: true
+      become_user: agentweboc
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids['agentweboc'] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids['agentweboc'] }}/bus"
+      register: _audit_wx_e2e
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Générer le rapport d'audit E6.08 localement
+      ansible.builtin.template:
+        src: templates/audit_watsonx-proxy-ai.md.j2
+        dest: "{{ audit_output_file }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: false

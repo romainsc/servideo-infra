@@ -1,0 +1,10 @@
+# Supprime le service pod systemd et le compte système watsonxproxy.
+# Note : le LV RAID1 vg.vm/watsonxproxy_containers n'est pas supprimé automatiquement.
+- hosts: hetzners
+  vars:
+    service_user: "watsonxproxy"
+    service_systemd_name: "servideo-watsonx-proxy"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "absent"
+  roles:
+    - servideo.services.watsonx_proxy

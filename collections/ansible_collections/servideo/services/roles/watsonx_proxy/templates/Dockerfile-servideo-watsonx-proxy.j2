@@ -1,0 +1,25 @@
+FROM {{ watsonx_proxy_base_image }}
+
+USER root
+
+RUN microdnf {{ '--disableplugin=subscription-manager' if (watsonx_proxy_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+      ca-certificates python3 && \
+    microdnf clean all && \
+    rm -rf /var/cache/dnf /var/cache/yum
+
+RUN mkdir -p /app && \
+    /usr/bin/python3 -c 'import base64, pathlib; pathlib.Path("/app/watsonx_proxy.py").write_bytes(base64.b64decode("{{ _watsonx_proxy_script_b64 }}"))' && \
+    chmod 0755 /app/watsonx_proxy.py && \
+    /usr/bin/python3 -m py_compile /app/watsonx_proxy.py && \
+    chown -R {{ watsonx_proxy_container_uid | default(1001) }}:0 /app && \
+    chmod -R u+rX,go-w,go+rX /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    WATSONX_PROXY_CONFIG=/secrets/watsonx-proxy.json
+
+WORKDIR /app
+USER {{ watsonx_proxy_container_uid | default(1001) }}:0
+EXPOSE {{ watsonx_proxy_port | default(18082) }}
+
+ENTRYPOINT ["/usr/bin/python3", "/app/watsonx_proxy.py"]

@@ -49,6 +49,20 @@
 {% if _brave_plugin_enabled %}
 {%   set _ = _env_vars.update({'BRAVE_API_KEY': _brave_key}) %}
 {% endif %}
+{% set _watsonx_enabled = (openclaw_watsonx_enabled | default(false) | bool) %}
+{% set _watsonx_token = (_openclaw_watsonx_proxy_token | default('') | trim) %}
+{% if _watsonx_enabled and (_watsonx_token | length) > 0 %}
+{%   set _ = _env_vars.update({'WATSONX_PROXY_TOKEN': _watsonx_token}) %}
+{%   set _ = _active_providers.append('watsonx') %}
+{%   set _ = _providers_cfg.update({
+       'watsonx': {
+         'baseUrl': openclaw_watsonx_base_url,
+         'apiKey': '${WATSONX_PROXY_TOKEN}',
+         'api': 'openai-completions',
+         'models': openclaw_watsonx_models
+       }
+     }) %}
+{% endif %}
 {% set _ws_path = ('/home/' ~ _user ~ '/.openclaw/workspace') if _sandbox_enabled else ('/home/' ~ _user ~ '/workspaces') %}
 {% set _cfg = {
   'agents': {
