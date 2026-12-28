@@ -139,6 +139,15 @@
       register: _watsonx_proxy_cfg_copy
       no_log: true
 
+    - name: Déployer le marqueur de révision du script proxy (déclenche le redémarrage si l'image change)
+      ansible.builtin.copy:
+        content: "{{ _watsonx_proxy_script_b64 | hash('sha256') }}\n"
+        dest: "{{ watsonx_proxy_user_data.home }}/secrets/watsonx/.script-sha256"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _watsonx_proxy_rev_copy
+
     - name: Poser le contexte SELinux container_file_t sur secrets
       ansible.builtin.shell: >-
         semanage fcontext -a -t container_file_t "{{ watsonx_proxy_user_data.home }}/secrets(/.*)?"
@@ -161,7 +170,7 @@
     service_restart_requested: >-
       {{
         (
-          _watsonx_proxy_cfg_copy is defined
-          and (_watsonx_proxy_cfg_copy.changed | default(false) | bool)
+          (_watsonx_proxy_cfg_copy is defined and (_watsonx_proxy_cfg_copy.changed | default(false) | bool))
+          or (_watsonx_proxy_rev_copy is defined and (_watsonx_proxy_rev_copy.changed | default(false) | bool))
         )
       }}
