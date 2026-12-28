@@ -2,7 +2,7 @@ FROM {{ watsonx_proxy_base_image }}
 
 USER root
 
-RUN microdnf {{ '--disableplugin=subscription-manager' if (watsonx_proxy_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=False \
+RUN microdnf {{ '--disableplugin=subscription-manager' if (watsonx_proxy_dnf_disable_subman | default(true)) else '' }} install -y --setopt=install_weak_deps=0 \
       ca-certificates python3 && \
     microdnf clean all && \
     rm -rf /var/cache/dnf /var/cache/yum
