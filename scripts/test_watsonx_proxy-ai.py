@@ -128,10 +128,9 @@ def _make_mock_watsonx(state: _MockState) -> http.server.ThreadingHTTPServer:
             if self.path.startswith("/ml/v1/text/chat_stream"):
                 with state.lock:
                     state.chat_stream_calls.append(body)
-                self.close_connection = True
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Connection", "close")
+                self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 events = [
                     {
@@ -161,9 +160,13 @@ def _make_mock_watsonx(state: _MockState) -> http.server.ThreadingHTTPServer:
                     },
                 ]
                 for ev in events:
-                    self.wfile.write(b"event: message\n")
-                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))
+                    blk = f"event: message\ndata: {json.dumps(ev)}\n\n".encode("utf-8")
+                    self.wfile.write(f"{len(blk):x}\r\n".encode("ascii") + blk + b"\r\n")
                     self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                # Garder la connexion HTTP/1.1 ouverte pour prouver que le proxy ne bloque pas sur EOF
+                time.sleep(2)
                 return
             if self.path.startswith("/ml/v1/text/chat"):
                 with state.lock:

@@ -669,10 +669,11 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
 
+                headers_sent = True
                 done_sent = False
                 pending_error = False
                 while True:
-                    raw_line = resp.fp.readline()
+                    raw_line = resp.readline()
                     if not raw_line:
                         break
                     line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
@@ -735,7 +736,14 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
             except Exception as exc:
                 msg = sanitize_text(str(exc), app.secrets_list(tok))
                 try:
-                    self._send_json(502, _format_openai_error(msg, err_type="upstream_error"))
+                    if not locals().get("headers_sent", False):
+                        self._send_json(502, _format_openai_error(msg, err_type="upstream_error"))
+                    else:
+                        err_bytes = _format_openai_error(msg[:500], err_type="upstream_error")
+                        self._write_chunk(b"data: " + err_bytes + b"\n\n")
+                        self._write_chunk(b"data: [DONE]\n\n")
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
                 except Exception:
                     pass
                 app.log_event(

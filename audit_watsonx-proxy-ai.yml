@@ -105,7 +105,7 @@
             if stream and r.status == 200:
                 lines = []
                 while True:
-                    line = r.fp.readline()
+                    line = r.readline()
                     if not line:
                         break
                     txt = line.decode("utf-8", errors="replace").strip()
