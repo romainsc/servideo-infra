@@ -92,7 +92,7 @@
     - name: Tester les routes authentifiées, l'allowlist N1-3, le mode sync et le streaming SSE depuis agentweboc
       ansible.builtin.shell: |
         podman exec -i -e WX_TOKEN="{{ _audit_wx_token }}" servideo-agent-internet-only-openclaw-agent python3 - <<'PYEOF'
-        import http.client, json, os
+        import http.client, json, os, time
 
         tok = os.environ["WX_TOKEN"]
         hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
@@ -125,6 +125,7 @@
         bs, bd = call("POST", "/v1/chat/completions", {"model": "meta-llama/llama-3-3-70b-instruct", "messages": [{"role": "user", "content": "hi"}]})
         print(f"allowlist_reject_http={bs}")
 
+        time.sleep(1.5)
         cs, cd = call("POST", "/v1/chat/completions", {"model": "ibm/granite-4-h-small", "messages": [{"role": "user", "content": "Reply with only: OK"}], "max_completion_tokens": 16})
         excerpt = ""
         if cs == 200:
@@ -132,10 +133,45 @@
             excerpt = str(parsed.get("choices", [{}])[0].get("message", {}).get("content", "")).strip()[:80]
         print(f"chat_sync_http={cs} excerpt={excerpt!r}")
 
+        time.sleep(1.5)
         ss, sl = call("POST", "/v1/chat/completions", {"model": "ibm/granite-4-h-small", "stream": True, "messages": [{"role": "user", "content": "Reply with only: OK"}], "max_completion_tokens": 16}, stream=True)
         done_ok = isinstance(sl, list) and any(x == "data: [DONE]" for x in sl)
         chunk_count = len([x for x in sl if x != "data: [DONE]"]) if isinstance(sl, list) else 0
         print(f"chat_stream_http={ss} chunks={chunk_count} done={done_ok}")
+
+        time.sleep(1.5)
+        ts, tl = call(
+            "POST",
+            "/v1/chat/completions",
+            {
+                "model": "ibm/granite-4-h-small",
+                "stream": True,
+                "max_completion_tokens": 128,
+                "messages": [{"role": "user", "content": "Use rhokp_search to look up RHEL 8 lifecycle."}],
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "rhokp_search",
+                            "description": "Search Red Hat documentation",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {"query": {"type": "string"} },
+                                "required": ["query"],
+                            },
+                        },
+                    }
+                ],
+                "tool_choice": "auto",
+            },
+            stream=True,
+        )
+        print(f"chat_stream_tools_http={ts}")
+        if isinstance(tl, list):
+            for idx, line in enumerate(tl[:15]):
+                print(f"  tool_sse[{idx}]={line[:300]}")
+        else:
+            print(f"  tool_err={str(tl)[:300]}")
         PYEOF
       become: true
       become_user: agentweboc
