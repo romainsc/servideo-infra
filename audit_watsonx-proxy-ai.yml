@@ -98,7 +98,7 @@
         hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
 
         def call(method, path, body=None, stream=False):
-            c = http.client.HTTPConnection("10.254.0.1", 18082, timeout=60)
+            c = http.client.HTTPConnection("10.254.0.1", 18082, timeout=25)
             raw = json.dumps(body).encode("utf-8") if body is not None else None
             c.request(method, path, body=raw, headers=hdrs)
             r = c.getresponse()
@@ -139,7 +139,7 @@
         chunk_count = len([x for x in sl if x != "data: [DONE]"]) if isinstance(sl, list) else 0
         print(f"chat_stream_http={ss} chunks={chunk_count} done={done_ok}")
 
-        time.sleep(1.5)
+        time.sleep(3.0)
         ts, tl = call(
             "POST",
             "/v1/chat/completions",
@@ -182,6 +182,18 @@
       changed_when: false
       failed_when: false
       no_log: true
+
+    - name: Récupérer les logs récents de servideo-watsonx-proxy après les tests
+      ansible.builtin.shell: |
+        podman logs --tail 15 servideo-watsonx-proxy-watsonx-proxy 2>&1
+      become: true
+      become_user: watsonxproxy
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _audit_uids['watsonxproxy'] }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uids['watsonxproxy'] }}/bus"
+      register: _audit_wx_logs_after
+      changed_when: false
+      failed_when: false
 
     - name: Générer le rapport d'audit E6.08 localement
       ansible.builtin.template:

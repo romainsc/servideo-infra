@@ -34,3 +34,9 @@
 {{ _audit_wx_e2e.stderr }}
 {% endif %}
 ```
+
+## Logs récents après tests (rc={{ _audit_wx_logs_after.rc | default('N/A') }})
+
+```text
+{{ _audit_wx_logs_after.stdout | default('') }}
+```
