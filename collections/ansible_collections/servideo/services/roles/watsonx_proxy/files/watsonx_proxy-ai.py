@@ -419,6 +419,52 @@ class ProxyApp:
         return models
 
 
+def _unwrap_tool_arguments(raw_args: Any) -> str:
+    """Desimbrique les arguments tool_calls double-encodes en JSON par watsonx.ai/Granite."""
+    if isinstance(raw_args, dict):
+        return json.dumps(raw_args, ensure_ascii=False)
+    if not isinstance(raw_args, str):
+        return "{}"
+    text = raw_args.strip()
+    if not text:
+        return "{}"
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return raw_args
+    if isinstance(parsed, str):
+        try:
+            inner = json.loads(parsed)
+            if isinstance(inner, dict):
+                return json.dumps(inner, ensure_ascii=False)
+        except json.JSONDecodeError:
+            return parsed
+    return raw_args
+
+
+def _normalize_sync_tool_calls(parsed: dict[str, Any]) -> None:
+    choices = parsed.get("choices")
+    if not isinstance(choices, list):
+        return
+    for ch in choices:
+        if not isinstance(ch, dict):
+            continue
+        msg = ch.get("message")
+        if not isinstance(msg, dict):
+            continue
+        tcs = msg.get("tool_calls")
+        if not isinstance(tcs, list):
+            continue
+        for idx, tc in enumerate(tcs):
+            if not isinstance(tc, dict):
+                continue
+            tc.setdefault("index", idx)
+            tc.setdefault("type", "function")
+            fn = tc.get("function")
+            if isinstance(fn, dict) and "arguments" in fn:
+                fn["arguments"] = _unwrap_tool_arguments(fn["arguments"])
+
+
 def _format_openai_error(message: str, err_type: str = "invalid_request_error") -> bytes:
     return json.dumps(
         {"error": {"message": message, "type": err_type}},
@@ -607,6 +653,7 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                         if isinstance(parsed, dict):
                             parsed.setdefault("object", "chat.completion")
                             parsed["model"] = model_id
+                            _normalize_sync_tool_calls(parsed)
                             out = json.dumps(parsed, ensure_ascii=False).encode("utf-8")
                         else:
                             out = safe_raw.encode("utf-8")
@@ -672,6 +719,41 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                 headers_sent = True
                 done_sent = False
                 pending_error = False
+                tool_acc: dict[int, dict[str, Any]] = {}
+
+                def flush_tool_acc() -> None:
+                    if not tool_acc:
+                        return
+                    merged: list[dict[str, Any]] = []
+                    for tc_idx in sorted(tool_acc):
+                        item = tool_acc[tc_idx]
+                        fn_name = item["name"]
+                        fn_args = _unwrap_tool_arguments("".join(item["args_parts"]))
+                        merged.append(
+                            {
+                                "index": tc_idx,
+                                "id": item["id"] or f"call_{tc_idx}",
+                                "type": item["type"] or "function",
+                                "function": {"name": fn_name, "arguments": fn_args},
+                            }
+                        )
+                    tool_acc.clear()
+                    tc_chunk = {
+                        "id": "chatcmpl-tool",
+                        "object": "chat.completion.chunk",
+                        "model": model_id,
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"tool_calls": merged},
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                    self._write_chunk(
+                        b"data: " + json.dumps(tc_chunk, ensure_ascii=False).encode("utf-8") + b"\n\n"
+                    )
+
                 while True:
                     raw_line = resp.readline()
                     if not raw_line:
@@ -693,12 +775,14 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                     if not data_str:
                         continue
                     if data_str == "[DONE]":
+                        flush_tool_acc()
                         self._write_chunk(b"data: [DONE]\n\n")
                         done_sent = True
                         break
 
                     safe_data = sanitize_text(data_str, app.secrets_list(tok))
                     if pending_error:
+                        flush_tool_acc()
                         err_bytes = _format_openai_error(safe_data[:500], err_type="upstream_error")
                         self._write_chunk(b"data: " + err_bytes + b"\n\n")
                         pending_error = False
@@ -709,6 +793,36 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                         if isinstance(chunk_obj, dict):
                             chunk_obj["object"] = "chat.completion.chunk"
                             chunk_obj["model"] = model_id
+                            choices = chunk_obj.get("choices")
+                            ch0 = choices[0] if isinstance(choices, list) and choices else None
+                            delta = ch0.get("delta") if isinstance(ch0, dict) else None
+                            tcs = delta.get("tool_calls") if isinstance(delta, dict) else None
+                            if isinstance(tcs, list) and tcs:
+                                for pos, tc in enumerate(tcs):
+                                    if not isinstance(tc, dict):
+                                        continue
+                                    tc_idx = int(tc.get("index", pos))
+                                    slot = tool_acc.setdefault(
+                                        tc_idx,
+                                        {"id": "", "type": "function", "name": "", "args_parts": []},
+                                    )
+                                    if tc.get("id"):
+                                        slot["id"] = str(tc["id"])
+                                    if tc.get("type"):
+                                        slot["type"] = str(tc["type"])
+                                    fn = tc.get("function")
+                                    if isinstance(fn, dict):
+                                        if fn.get("name"):
+                                            slot["name"] += str(fn["name"])
+                                        if fn.get("arguments"):
+                                            slot["args_parts"].append(str(fn["arguments"]))
+                                if isinstance(ch0, dict) and ch0.get("finish_reason") is not None:
+                                    flush_tool_acc()
+                                    delta.pop("tool_calls", None)
+                                else:
+                                    continue
+                            elif tool_acc:
+                                flush_tool_acc()
                             serialized = json.dumps(chunk_obj, ensure_ascii=False).encode("utf-8")
                         else:
                             serialized = safe_data.encode("utf-8")
@@ -716,6 +830,7 @@ def _build_handler(app: ProxyApp) -> type[http.server.BaseHTTPRequestHandler]:
                         serialized = safe_data.encode("utf-8")
                     self._write_chunk(b"data: " + serialized + b"\n\n")
 
+                flush_tool_acc()
                 if not done_sent:
                     self._write_chunk(b"data: [DONE]\n\n")
                 self.wfile.write(b"0\r\n\r\n")

@@ -150,10 +150,39 @@ def _make_mock_watsonx(state: _MockState) -> http.server.ThreadingHTTPServer:
                                             "index": 0,
                                             "id": "call_1",
                                             "type": "function",
-                                            "function": {"name": "rhokp__search", "arguments": '{"q":"rhel"}'},
+                                            "function": {"name": "rhokp__search", "arguments": '"{\\"q\\":'},
                                         }
                                     ]
                                 },
+                                "finish_reason": None,
+                            }
+                        ],
+                    },
+                    {
+                        "id": "chatcmpl-1",
+                        "model_id": body["model_id"],
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "function": {"name": "", "arguments": '\\"rhel\\"}"'},
+                                        }
+                                    ]
+                                },
+                                "finish_reason": None,
+                            }
+                        ],
+                    },
+                    {
+                        "id": "chatcmpl-1",
+                        "model_id": body["model_id"],
+                        "choices": [
+                            {
+                                "index": 0,
+                                "delta": {"content": ""},
                                 "finish_reason": "tool_calls",
                             }
                         ],
@@ -395,10 +424,12 @@ class TestWatsonxProxyHTTP(unittest.TestCase):
             for line in data.splitlines()
             if line.startswith("data: ") and line != "data: [DONE]"
         ]
-        self.assertEqual(len(chunks), 2)
+        self.assertEqual(len(chunks), 3)
         self.assertEqual(chunks[0]["object"], "chat.completion.chunk")
         self.assertEqual(chunks[0]["model"], "ibm/granite-4-h-small")
         self.assertEqual(chunks[1]["choices"][0]["delta"]["tool_calls"][0]["function"]["name"], "rhokp__search")
+        self.assertEqual(json.loads(chunks[1]["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]), {"q": "rhel"})
+        self.assertEqual(chunks[2]["choices"][0]["finish_reason"], "tool_calls")
 
 
 if __name__ == "__main__":
