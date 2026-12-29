@@ -215,6 +215,22 @@
     - openclaw_watsonx_enabled | default(false) | bool
   no_log: true
 
+- name: Valider la configuration Matrix lorsque le canal est activé (E6.09)
+  ansible.builtin.assert:
+    that:
+      - openclaw_install_matrix_plugin | default(false) | bool
+      - (openclaw_matrix_homeserver | default('') | trim | length) > 0
+      - (openclaw_matrix_access_token | default('') | trim | length) > 0
+      - openclaw_matrix_dm_policy != 'allowlist' or ((openclaw_matrix_allow_from | default([]) | length) > 0)
+    fail_msg: >-
+      Configuration Matrix incomplète : vérifier openclaw_install_matrix_plugin=true,
+      vault_openclaw_matrix_homeserver, vault_openclaw_matrix_access_token et
+      vault_openclaw_matrix_allow_from (obligatoire si dm.policy=allowlist).
+  when:
+    - (service_state | default('present')) == 'present'
+    - openclaw_matrix_enabled | default(false) | bool
+  no_log: true
+
 - name: Préparer les fichiers secrets de configuration openclaw
   ansible.builtin.set_fact:
     _openclaw_secret_files: >-

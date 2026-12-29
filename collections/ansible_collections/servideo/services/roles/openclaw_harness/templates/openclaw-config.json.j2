@@ -180,6 +180,9 @@
 {%   endif %}
 {%   set _ = _cfg.update({'skills': _skills_cfg}) %}
 {% endif %}
+{% set _matrix_enabled = (openclaw_matrix_enabled | default(false) | bool) and (openclaw_install_matrix_plugin | default(false) | bool) and ((openclaw_matrix_homeserver | default('') | trim | length) > 0) and ((openclaw_matrix_access_token | default('') | trim | length) > 0) %}
+{% set _plugin_paths = [] %}
+{% set _plugin_entries = {} %}
 {% if _brave_plugin_enabled %}
 {%   set _ = _cfg['tools'].update({
        'web': {
@@ -196,22 +199,54 @@
          }
        }
      }) %}
+{%   set _ = _plugin_paths.append('/opt/openclaw-plugins/node_modules/@openclaw/brave-plugin') %}
+{%   set _ = _plugin_entries.update({
+       'brave': {
+         'enabled': true,
+         'config': {
+           'webSearch': {
+             'apiKey': '${BRAVE_API_KEY}',
+             'mode': 'web'
+           }
+         }
+       }
+     }) %}
+{% endif %}
+{% if _matrix_enabled %}
+{%   set _ = _env_vars.update({'MATRIX_ACCESS_TOKEN': (openclaw_matrix_access_token | trim)}) %}
+{%   set _matrix_channel = {
+       'enabled': true,
+       'homeserver': (openclaw_matrix_homeserver | trim),
+       'accessToken': '${MATRIX_ACCESS_TOKEN}',
+       'encryption': (openclaw_matrix_encryption | default(true) | bool),
+       'dm': {
+         'enabled': true,
+         'policy': (openclaw_matrix_dm_policy | default('allowlist')),
+         'allowFrom': (openclaw_matrix_allow_from | default([]))
+       },
+       'groupPolicy': (openclaw_matrix_group_policy | default('disabled')),
+       'autoJoin': (openclaw_matrix_auto_join | default('off')),
+       'streaming': {
+         'mode': (openclaw_matrix_streaming_mode | default('off'))
+       }
+     } %}
+{%   if (openclaw_matrix_user_id | default('') | trim | length) > 0 %}
+{%     set _ = _matrix_channel.update({'userId': (openclaw_matrix_user_id | trim)}) %}
+{%   endif %}
+{%   set _ = _cfg.update({'channels': {'matrix': _matrix_channel} }) %}
+{%   set _ = _plugin_paths.append('/opt/openclaw-plugins/node_modules/@openclaw/matrix') %}
+{%   set _ = _plugin_entries.update({'matrix': {'enabled': true} }) %}
+{% endif %}
+{% if (_env_vars | length) > 0 %}
+{%   set _ = _cfg.update({'env': {'vars': _env_vars} }) %}
+{% endif %}
+{% if (_plugin_paths | length) > 0 %}
 {%   set _ = _cfg.update({
        'plugins': {
          'load': {
-           'paths': ['/opt/openclaw-plugins/node_modules/@openclaw/brave-plugin']
+           'paths': _plugin_paths
          },
-         'entries': {
-           'brave': {
-             'enabled': true,
-             'config': {
-               'webSearch': {
-                 'apiKey': '${BRAVE_API_KEY}',
-                 'mode': 'web'
-               }
-             }
-           }
-         }
+         'entries': _plugin_entries
        }
      }) %}
 {% endif %}

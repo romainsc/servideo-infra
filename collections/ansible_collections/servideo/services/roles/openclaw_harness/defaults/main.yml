@@ -33,6 +33,19 @@ openclaw_custom_skills_enabled: true
 openclaw_install_summarize: true
 openclaw_install_blogwatcher: true
 openclaw_install_brave_plugin: true
+openclaw_install_matrix_plugin: false
+
+# Canal Matrix (@openclaw/matrix — E6.09, E2EE, connexion sortante uniquement)
+openclaw_matrix_enabled: false
+openclaw_matrix_homeserver: "{{ vault_openclaw_matrix_homeserver | default('') }}"
+openclaw_matrix_user_id: "{{ vault_openclaw_matrix_user_id | default('') }}"
+openclaw_matrix_access_token: "{{ vault_openclaw_matrix_access_token | default('') }}"
+openclaw_matrix_allow_from: "{{ vault_openclaw_matrix_allow_from | default([]) }}"
+openclaw_matrix_encryption: true
+openclaw_matrix_dm_policy: "allowlist"
+openclaw_matrix_group_policy: "disabled"
+openclaw_matrix_auto_join: "off"
+openclaw_matrix_streaming_mode: "off"
 
 # Clés API par fournisseur (multi-provider ZDR)
 openclaw_baseten_api_key: "{{ vault_baseten_api_key | default('') }}"
