@@ -233,6 +233,9 @@
 {%   if (openclaw_matrix_user_id | default('') | trim | length) > 0 %}
 {%     set _ = _matrix_channel.update({'userId': (openclaw_matrix_user_id | trim)}) %}
 {%   endif %}
+{%   if (openclaw_matrix_device_id | default('') | trim | length) > 0 %}
+{%     set _ = _matrix_channel.update({'deviceId': (openclaw_matrix_device_id | trim)}) %}
+{%   endif %}
 {%   set _ = _cfg.update({'channels': {'matrix': _matrix_channel} }) %}
 {%   set _ = _plugin_paths.append('/opt/openclaw-plugins/node_modules/@openclaw/matrix') %}
 {%   set _ = _plugin_entries.update({'matrix': {'enabled': true} }) %}

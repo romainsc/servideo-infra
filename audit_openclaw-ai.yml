@@ -140,7 +140,7 @@
         DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _audit_uid }}/bus"
       changed_when: false
       failed_when: false
-      async: 45
+      async: 90
       poll: 0
       register: _audit_jobs
 
@@ -154,7 +154,7 @@
       become_user: agentweboc
       register: _audit_results
       until: _audit_results.finished
-      retries: 25
+      retries: 40
       delay: 2
       failed_when: false
 
