@@ -51,6 +51,10 @@
             cfg=json.loads((h/'.openclaw/openclaw.json').read_text()) if (h/'.openclaw/openclaw.json').exists() else {};
             print(json.dumps({
               'openclaw_json_exists': (h/'.openclaw/openclaw.json').exists(),
+              'secrets_openclaw_has_matrix': ('matrix' in (h/'.secrets/config/openclaw.json').read_text()) if (h/'.secrets/config/openclaw.json').exists() else None,
+              'secrets_openclaw_mtime': (h/'.secrets/config/openclaw.json').stat().st_mtime if (h/'.secrets/config/openclaw.json').exists() else None,
+              'runtime_openclaw_mtime': (h/'.openclaw/openclaw.json').stat().st_mtime if (h/'.openclaw/openclaw.json').exists() else None,
+              'matrix_plugin_installed': (pathlib.Path('/opt/openclaw-plugins/node_modules/@openclaw/matrix/openclaw.plugin.json')).exists(),
               'openclaw_agents_md_bytes': (h/'.openclaw/AGENTS.md').stat().st_size if (h/'.openclaw/AGENTS.md').exists() else 0,
               'gateway': {k: v for k, v in cfg.get('gateway', {}).items() if k != 'auth'},
               'gateway_token_set': bool(cfg.get('gateway', {}).get('auth', {}).get('token')),
