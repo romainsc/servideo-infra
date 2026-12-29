@@ -8,7 +8,7 @@
     openclaw_sandbox_ssh_enabled: true
     openclaw_watsonx_enabled: true
     openclaw_install_matrix_plugin: true
-    openclaw_matrix_enabled: "{{ (vault_openclaw_matrix_access_token | default('') | trim | length) > 0 }}"
+    openclaw_matrix_enabled: "{{ ((vault_openclaw_matrix_password | default('') | trim | length) > 0) or ((vault_openclaw_matrix_access_token | default('') | trim | length) > 0) }}"
     openclaw_model: "{{ vault_openclaw_model | default('baseten/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B') }}"
     openclaw_model_fallbacks: >-
       {{

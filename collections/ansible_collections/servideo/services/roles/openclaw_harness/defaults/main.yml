@@ -41,6 +41,7 @@ openclaw_matrix_homeserver: "{{ vault_openclaw_matrix_homeserver | default('') }
 openclaw_matrix_user_id: "{{ vault_openclaw_matrix_user_id | default('') }}"
 openclaw_matrix_device_id: "{{ vault_openclaw_matrix_device_id | default('') }}"
 openclaw_matrix_access_token: "{{ vault_openclaw_matrix_access_token | default('') }}"
+openclaw_matrix_password: "{{ vault_openclaw_matrix_password | default('') }}"
 openclaw_matrix_allow_from: "{{ vault_openclaw_matrix_allow_from | default([]) }}"
 openclaw_matrix_encryption: true
 openclaw_matrix_dm_policy: "allowlist"

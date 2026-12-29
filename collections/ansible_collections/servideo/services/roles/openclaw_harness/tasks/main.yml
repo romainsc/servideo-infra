@@ -220,14 +220,21 @@
     that:
       - openclaw_install_matrix_plugin | default(false) | bool
       - (openclaw_matrix_homeserver | default('') | trim | length) > 0
-      - (openclaw_matrix_access_token | default('') | trim | length) > 0
-      - not (openclaw_matrix_encryption | default(true) | bool) or ((openclaw_matrix_device_id | default('') | trim | length) > 0)
+      - >-
+        (
+          (openclaw_matrix_user_id | default('') | trim | length) > 0
+          and (openclaw_matrix_password | default('') | trim | length) > 0
+        )
+        or (
+          (openclaw_matrix_access_token | default('') | trim | length) > 0
+          and (not (openclaw_matrix_encryption | default(true) | bool) or ((openclaw_matrix_device_id | default('') | trim | length) > 0))
+        )
       - openclaw_matrix_dm_policy != 'allowlist' or ((openclaw_matrix_allow_from | default([]) | length) > 0)
     fail_msg: >-
-      Configuration Matrix incomplète : vérifier openclaw_install_matrix_plugin=true,
-      vault_openclaw_matrix_homeserver, vault_openclaw_matrix_access_token,
-      vault_openclaw_matrix_device_id (obligatoire si encryption=true) et
-      vault_openclaw_matrix_allow_from (obligatoire si dm.policy=allowlist).
+      Configuration Matrix incomplète : fournir openclaw_install_matrix_plugin=true,
+      vault_openclaw_matrix_homeserver, vault_openclaw_matrix_allow_from (si dm.policy=allowlist),
+      et soit (vault_openclaw_matrix_user_id + vault_openclaw_matrix_password),
+      soit (vault_openclaw_matrix_access_token + vault_openclaw_matrix_device_id si encryption=true).
   when:
     - (service_state | default('present')) == 'present'
     - openclaw_matrix_enabled | default(false) | bool

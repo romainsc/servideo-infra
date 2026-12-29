@@ -75,7 +75,9 @@
                 'dm_allow_from_count': len(cfg.get('channels', {}).get('matrix', {}).get('dm', {}).get('allowFrom', [])),
                 'group_policy': cfg.get('channels', {}).get('matrix', {}).get('groupPolicy'),
                 'auto_join': cfg.get('channels', {}).get('matrix', {}).get('autoJoin'),
-                'access_token_set': bool(cfg.get('channels', {}).get('matrix', {}).get('accessToken'))
+                'access_token_set': bool(cfg.get('channels', {}).get('matrix', {}).get('accessToken')),
+                'password_set': bool(cfg.get('channels', {}).get('matrix', {}).get('password')),
+                'device_id_set': bool(cfg.get('channels', {}).get('matrix', {}).get('deviceId'))
               } if cfg.get('channels', {}).get('matrix') else None,
               'model_providers': list(cfg.get('models', {}).get('providers', {}).keys()),
               'env_var_keys': list(cfg.get('env', {}).get('vars', {}).keys())

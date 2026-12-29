@@ -180,7 +180,9 @@
 {%   endif %}
 {%   set _ = _cfg.update({'skills': _skills_cfg}) %}
 {% endif %}
-{% set _matrix_enabled = (openclaw_matrix_enabled | default(false) | bool) and (openclaw_install_matrix_plugin | default(false) | bool) and ((openclaw_matrix_homeserver | default('') | trim | length) > 0) and ((openclaw_matrix_access_token | default('') | trim | length) > 0) %}
+{% set _matrix_password_mode = ((openclaw_matrix_user_id | default('') | trim | length) > 0) and ((openclaw_matrix_password | default('') | trim | length) > 0) %}
+{% set _matrix_token_mode = (not _matrix_password_mode) and ((openclaw_matrix_access_token | default('') | trim | length) > 0) %}
+{% set _matrix_enabled = (openclaw_matrix_enabled | default(false) | bool) and (openclaw_install_matrix_plugin | default(false) | bool) and ((openclaw_matrix_homeserver | default('') | trim | length) > 0) and (_matrix_password_mode or _matrix_token_mode) %}
 {% set _plugin_paths = [] %}
 {% set _plugin_entries = {} %}
 {% if _brave_plugin_enabled %}
@@ -213,11 +215,9 @@
      }) %}
 {% endif %}
 {% if _matrix_enabled %}
-{%   set _ = _env_vars.update({'MATRIX_ACCESS_TOKEN': (openclaw_matrix_access_token | trim)}) %}
 {%   set _matrix_channel = {
        'enabled': true,
        'homeserver': (openclaw_matrix_homeserver | trim),
-       'accessToken': '${MATRIX_ACCESS_TOKEN}',
        'encryption': (openclaw_matrix_encryption | default(true) | bool),
        'dm': {
          'enabled': true,
@@ -230,11 +230,18 @@
          'mode': (openclaw_matrix_streaming_mode | default('off'))
        }
      } %}
-{%   if (openclaw_matrix_user_id | default('') | trim | length) > 0 %}
-{%     set _ = _matrix_channel.update({'userId': (openclaw_matrix_user_id | trim)}) %}
-{%   endif %}
-{%   if (openclaw_matrix_device_id | default('') | trim | length) > 0 %}
-{%     set _ = _matrix_channel.update({'deviceId': (openclaw_matrix_device_id | trim)}) %}
+{%   if _matrix_password_mode %}
+{%     set _ = _env_vars.update({'MATRIX_PASSWORD': (openclaw_matrix_password | trim)}) %}
+{%     set _ = _matrix_channel.update({'userId': (openclaw_matrix_user_id | trim), 'password': '${MATRIX_PASSWORD}', 'deviceName': 'OpenClaw agentweboc'}) %}
+{%   else %}
+{%     set _ = _env_vars.update({'MATRIX_ACCESS_TOKEN': (openclaw_matrix_access_token | trim)}) %}
+{%     set _ = _matrix_channel.update({'accessToken': '${MATRIX_ACCESS_TOKEN}'}) %}
+{%     if (openclaw_matrix_user_id | default('') | trim | length) > 0 %}
+{%       set _ = _matrix_channel.update({'userId': (openclaw_matrix_user_id | trim)}) %}
+{%     endif %}
+{%     if (openclaw_matrix_device_id | default('') | trim | length) > 0 %}
+{%       set _ = _matrix_channel.update({'deviceId': (openclaw_matrix_device_id | trim)}) %}
+{%     endif %}
 {%   endif %}
 {%   set _ = _cfg.update({'channels': {'matrix': _matrix_channel} }) %}
 {%   set _ = _plugin_paths.append('/opt/openclaw-plugins/node_modules/@openclaw/matrix') %}
