@@ -240,6 +240,11 @@
             'dest': 'secrets/config/openclaw.json',
             'content': lookup('ansible.builtin.template', 'openclaw-config.json.j2'),
             'mode': '0640'
+          },
+          {
+            'dest': 'secrets/config/.openclaw-image-rev',
+            'content': (lookup('ansible.builtin.template', 'Dockerfile-servideo-openclaw.j2') | hash('sha256')) ~ '\n',
+            'mode': '0640'
           }
         ]
         + (_openclaw_sandbox_secret_files | default([]))
