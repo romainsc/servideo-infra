@@ -41,8 +41,10 @@ RUN set -eu && \
     test -n "${OPENCLAW_VER}" && \
     mkdir -p /opt/openclaw-plugins && \
     /usr/local/bin/npm install --prefix /opt/openclaw-plugins --omit=dev --ignore-scripts{% if openclaw_install_brave_plugin | default(true) | bool %} "@openclaw/brave-plugin@${OPENCLAW_VER}"{% endif %}{% if openclaw_install_matrix_plugin | default(false) | bool %} "@openclaw/matrix@${OPENCLAW_VER}"{% endif %} && \
-    {% if openclaw_install_matrix_plugin | default(false) | bool %}(cd /opt/openclaw-plugins/node_modules/@matrix-org/matrix-sdk-crypto-nodejs && /usr/local/bin/node download-lib.js) && \
-    /usr/local/bin/node -e "require('/opt/openclaw-plugins/node_modules/@matrix-org/matrix-sdk-crypto-nodejs')" && \
+    {% if openclaw_install_matrix_plugin | default(false) | bool %}MATRIX_CRYPTO_DIR="/opt/openclaw-plugins/node_modules/@openclaw/matrix/node_modules/@matrix-org/matrix-sdk-crypto-nodejs" && \
+    test -d "${MATRIX_CRYPTO_DIR}" && \
+    (cd "${MATRIX_CRYPTO_DIR}" && /usr/local/bin/node download-lib.js) && \
+    /usr/local/bin/node -e "require(process.argv[1])" "${MATRIX_CRYPTO_DIR}" && \
     test -f /opt/openclaw-plugins/node_modules/@openclaw/matrix/openclaw.plugin.json && \
     {% endif %}{% if openclaw_install_brave_plugin | default(true) | bool %}test -f /opt/openclaw-plugins/node_modules/@openclaw/brave-plugin/openclaw.plugin.json && \
     {% endif %}/usr/local/bin/npm cache clean --force && \
