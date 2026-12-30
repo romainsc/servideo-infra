@@ -19,6 +19,7 @@
     systemd_unit_name: "{{ service_systemd_name }}-container-pod-{{ service_user }}.service"
     matrix_account_id: "default"
     openclaw_matrix_reset_state: false
+    openclaw_matrix_clear_cached_login: false
 
   tasks:
     - name: Récupérer les informations du compte système {{ service_user }}
@@ -109,6 +110,27 @@
             - openclaw_matrix_reset_state | bool
             - _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
 
+        - name: Purger le jeton Matrix mis en cache dans openclaw.sqlite (channels remove --delete)
+          ansible.builtin.command:
+            argv: "{{ _recover_podman_base_argv + ['channels', 'remove', '--channel', 'matrix', '--account', matrix_account_id, '--delete'] }}"
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+          register: _recover_clear_login
+          changed_when: _recover_clear_login.rc == 0
+          failed_when: false
+          when: openclaw_matrix_clear_cached_login | bool
+
+        - name: Afficher le résultat de openclaw channels remove --delete
+          ansible.builtin.debug:
+            msg:
+              - "rc={{ _recover_clear_login.rc }}"
+              - "stdout={{ _recover_clear_login.stdout_lines }}"
+              - "stderr={{ _recover_clear_login.stderr_lines }}"
+          when: openclaw_matrix_clear_cached_login | bool
+
         - name: Sauvegarder ~/openclaw/matrix avant toute récupération
           ansible.builtin.command:
             argv:
@@ -118,6 +140,7 @@
               - "{{ _recover_home }}/openclaw/matrix.bak.{{ _recover_backup_suffix }}"
           when:
             - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
             - _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
 
         - name: Lister le contenu de ~/openclaw/matrix (sans valeurs secrètes)
@@ -133,6 +156,7 @@
           failed_when: false
           when:
             - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
             - _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
 
         - name: Afficher l'arborescence de ~/openclaw/matrix
@@ -140,6 +164,7 @@
             var: _recover_matrix_ls.stdout_lines
           when:
             - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
             - _recover_matrix_ls.stdout_lines is defined
 
         - name: Exécuter openclaw matrix doctor inspect hors-ligne
@@ -153,7 +178,9 @@
           register: _recover_inspect
           changed_when: false
           failed_when: false
-          when: not (openclaw_matrix_reset_state | bool)
+          when:
+            - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
 
         - name: Afficher le diagnostic openclaw matrix doctor inspect
           ansible.builtin.debug:
@@ -161,7 +188,9 @@
               - "rc={{ _recover_inspect.rc }}"
               - "stdout={{ _recover_inspect.stdout_lines }}"
               - "stderr={{ _recover_inspect.stderr_lines }}"
-          when: not (openclaw_matrix_reset_state | bool)
+          when:
+            - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
 
         - name: Exécuter openclaw matrix doctor recover --account {{ matrix_account_id }} --accept-snapshot-rollback
           ansible.builtin.command:
@@ -174,7 +203,9 @@
           register: _recover_run
           changed_when: _recover_run.rc == 0
           failed_when: false
-          when: not (openclaw_matrix_reset_state | bool)
+          when:
+            - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
 
         - name: Afficher le résultat de openclaw matrix doctor recover
           ansible.builtin.debug:
@@ -182,7 +213,9 @@
               - "rc={{ _recover_run.rc }}"
               - "stdout={{ _recover_run.stdout_lines }}"
               - "stderr={{ _recover_run.stderr_lines }}"
-          when: not (openclaw_matrix_reset_state | bool)
+          when:
+            - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
 
         - name: Exécuter openclaw doctor --fix après récupération réussie
           ansible.builtin.command:
@@ -197,6 +230,7 @@
           failed_when: false
           when:
             - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
             - (_recover_run.rc | default(1)) == 0
 
         - name: Afficher le résultat de openclaw doctor --fix
@@ -207,6 +241,7 @@
               - "stderr={{ _recover_doctor_fix.stderr_lines }}"
           when:
             - not (openclaw_matrix_reset_state | bool)
+            - not (openclaw_matrix_clear_cached_login | bool)
             - (_recover_run.rc | default(1)) == 0
       always:
         - name: Redémarrer l'unité systemd du pod Gateway {{ systemd_unit_name }}
