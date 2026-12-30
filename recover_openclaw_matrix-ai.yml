@@ -1,0 +1,196 @@
+---
+# Récupération hors-ligne de l'état crypto Matrix bloqué pour agentweboc (E6.09).
+# Procédure officielle OpenClaw : docs/channels/matrix/encryption.md
+#   1. Arrêt du pod Gateway (aucun processus Gateway/CLI actif)
+#   2. Sauvegarde horodatée de ~/openclaw/matrix (si présent)
+#   3. openclaw matrix doctor inspect
+#   4. openclaw matrix doctor recover --account default --accept-snapshot-rollback
+#   5. openclaw doctor --fix (si récupération réussie)
+#   6. Redémarrage systématique du pod Gateway (bloc always)
+
+- name: Récupération hors-ligne de l'état crypto Matrix (E6.09)
+  hosts: hetzners
+  gather_facts: true
+  become: true
+
+  vars:
+    service_user: "agentweboc"
+    service_systemd_name: "servideo-agent-internet-only-openclaw"
+    systemd_unit_name: "{{ service_systemd_name }}-container-pod-{{ service_user }}.service"
+    matrix_account_id: "default"
+
+  tasks:
+    - name: Récupérer les informations du compte système {{ service_user }}
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ service_user }}"
+      register: _recover_passwd
+      changed_when: false
+
+    - name: Calculer l'UID et le HOME de {{ service_user }}
+      ansible.builtin.set_fact:
+        _recover_uid: "{{ (_recover_passwd.stdout.split(':'))[2] }}"
+        _recover_home: "{{ (_recover_passwd.stdout.split(':'))[5] }}"
+        _recover_backup_suffix: "{{ ansible_date_time.iso8601_basic_short }}"
+
+    - name: Lire le niveau MCS SELinux courant du conteneur agent
+      ansible.builtin.command:
+        argv:
+          - podman
+          - inspect
+          - --format
+          - "{{ '{{' }}.MountLabel{{ '}}' }}"
+          - "{{ service_systemd_name }}-agent"
+      become: true
+      become_user: "{{ service_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+      register: _recover_mount_label
+      changed_when: false
+      failed_when: false
+
+    - name: Préparer le niveau MCS SELinux et la ligne de commande podman
+      ansible.builtin.set_fact:
+        _recover_mcs_level: >-
+          {{
+            (_recover_mount_label.stdout | trim).split(':', 3)[3]
+            if ((_recover_mount_label.rc | default(1)) == 0 and (_recover_mount_label.stdout | trim).split(':') | length >= 4)
+            else ''
+          }}
+
+    - name: Construire la commande podman hors-ligne commune
+      ansible.builtin.set_fact:
+        _recover_podman_base_argv: >-
+          {{
+            [
+              'podman', 'run', '--rm',
+              '--user', '1001:0'
+            ]
+            + (['--security-opt', 'label=level:' ~ _recover_mcs_level] if (_recover_mcs_level | length > 0) else [])
+            + [
+              '-e', 'HOME=/home/agent',
+              '-e', 'USER=agent',
+              '-v', _recover_home ~ '/openclaw:/home/agent/.openclaw',
+              '-v', _recover_home ~ '/secrets/config:/home/agent/.secrets/config:ro',
+              '--entrypoint', '/usr/local/bin/openclaw',
+              'localhost/servideo-openclaw:latest'
+            ]
+          }}
+
+    - name: Récupérer et réparer l'état crypto Matrix hors-ligne
+      block:
+        - name: Arrêter l'unité systemd du pod Gateway {{ systemd_unit_name }}
+          ansible.builtin.systemd:
+            name: "{{ systemd_unit_name }}"
+            scope: user
+            state: stopped
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+
+        - name: Vérifier la présence du répertoire d'état Matrix
+          ansible.builtin.stat:
+            path: "{{ _recover_home }}/openclaw/matrix"
+          register: _recover_matrix_dir
+
+        - name: Sauvegarder ~/openclaw/matrix avant toute récupération
+          ansible.builtin.command:
+            argv:
+              - cp
+              - -a
+              - "{{ _recover_home }}/openclaw/matrix"
+              - "{{ _recover_home }}/openclaw/matrix.bak.{{ _recover_backup_suffix }}"
+          when: _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
+
+        - name: Lister le contenu de ~/openclaw/matrix (sans valeurs secrètes)
+          ansible.builtin.command:
+            argv:
+              - find
+              - "{{ _recover_home }}/openclaw/matrix"
+              - -maxdepth
+              - "4"
+              - -ls
+          register: _recover_matrix_ls
+          changed_when: false
+          failed_when: false
+          when: _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
+
+        - name: Afficher l'arborescence de ~/openclaw/matrix
+          ansible.builtin.debug:
+            var: _recover_matrix_ls.stdout_lines
+          when: _recover_matrix_ls.stdout_lines is defined
+
+        - name: Exécuter openclaw matrix doctor inspect hors-ligne
+          ansible.builtin.command:
+            argv: "{{ _recover_podman_base_argv + ['matrix', 'doctor', 'inspect'] }}"
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+          register: _recover_inspect
+          changed_when: false
+          failed_when: false
+
+        - name: Afficher le diagnostic openclaw matrix doctor inspect
+          ansible.builtin.debug:
+            msg:
+              - "rc={{ _recover_inspect.rc }}"
+              - "stdout={{ _recover_inspect.stdout_lines }}"
+              - "stderr={{ _recover_inspect.stderr_lines }}"
+
+        - name: Exécuter openclaw matrix doctor recover --account {{ matrix_account_id }} --accept-snapshot-rollback
+          ansible.builtin.command:
+            argv: "{{ _recover_podman_base_argv + ['matrix', 'doctor', 'recover', '--account', matrix_account_id, '--accept-snapshot-rollback'] }}"
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+          register: _recover_run
+          changed_when: _recover_run.rc == 0
+          failed_when: false
+
+        - name: Afficher le résultat de openclaw matrix doctor recover
+          ansible.builtin.debug:
+            msg:
+              - "rc={{ _recover_run.rc }}"
+              - "stdout={{ _recover_run.stdout_lines }}"
+              - "stderr={{ _recover_run.stderr_lines }}"
+
+        - name: Exécuter openclaw doctor --fix après récupération réussie
+          ansible.builtin.command:
+            argv: "{{ _recover_podman_base_argv + ['doctor', '--fix'] }}"
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+          register: _recover_doctor_fix
+          changed_when: _recover_doctor_fix.rc == 0
+          failed_when: false
+          when: _recover_run.rc == 0
+
+        - name: Afficher le résultat de openclaw doctor --fix
+          ansible.builtin.debug:
+            msg:
+              - "rc={{ _recover_doctor_fix.rc }}"
+              - "stdout={{ _recover_doctor_fix.stdout_lines }}"
+              - "stderr={{ _recover_doctor_fix.stderr_lines }}"
+          when: _recover_run.rc == 0
+      always:
+        - name: Redémarrer l'unité systemd du pod Gateway {{ systemd_unit_name }}
+          ansible.builtin.systemd:
+            name: "{{ systemd_unit_name }}"
+            scope: user
+            state: started
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
