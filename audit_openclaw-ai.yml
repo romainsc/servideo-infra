@@ -125,6 +125,30 @@
           cmd: |
             echo "=== openclaw agent systemPromptReport.tools (names) ==="
             podman exec servideo-agent-internet-only-openclaw-agent sh -c 'openclaw agent --agent main --message "Réponds uniquement OK." --json | python3 -c "import sys,json; d=json.load(sys.stdin); r=d.get(\"result\",{}); m=r.get(\"meta\",{}).get(\"systemPromptReport\",{}); print(\"tools=\", [e.get(\"name\") for e in (m.get(\"tools\",{}).get(\"entries\") or [])])"' 2>&1 || true
+        - name: "matrix_cache_diag"
+          cmd: |
+            echo "=== matrix files ==="
+            podman exec servideo-agent-internet-only-openclaw-agent sh -c 'find /home/agent/.openclaw -maxdepth 5 -iname "*matrix*" 2>/dev/null | head -n 40' || true
+            echo "=== podman logs matrix ==="
+            podman logs servideo-agent-internet-only-openclaw-agent 2>&1 | grep -i matrix | tail -n 30 || true
+            echo "=== openclaw.sqlite matrix references (keys only) ==="
+            podman exec servideo-agent-internet-only-openclaw-agent python3 -c "
+            import sqlite3
+            db = '/home/agent/.openclaw/state/openclaw.sqlite'
+            con = sqlite3.connect('file:' + db + '?mode=ro', uri=True)
+            tables = [r[0] for r in con.execute(\"SELECT name FROM sqlite_master WHERE type='table' ORDER BY name\").fetchall()]
+            print('tables_matrix=', [t for t in tables if 'matrix' in t.lower() or 'cred' in t.lower() or 'channel' in t.lower() or 'auth' in t.lower()])
+            for t in tables:
+                if any(k in t.lower() for k in ('matrix', 'cred', 'channel', 'auth')):
+                    cols = [c[1] for c in con.execute('PRAGMA table_info(\"' + t + '\")').fetchall()]
+                    cnt = con.execute('SELECT count(*) FROM \"' + t + '\"').fetchone()[0]
+                    print(t, 'cols=', cols, 'rows=', cnt)
+                    if cnt > 0 and cnt <= 20:
+                        safe_cols = [c for c in cols if not any(s in c.lower() for s in ('token', 'secret', 'pass', 'key', 'value', 'data', 'json', 'blob'))]
+                        if safe_cols:
+                            rows = con.execute('SELECT ' + ','.join('\"'+c+'\"' for c in safe_cols) + ' FROM \"' + t + '\" LIMIT 20').fetchall()
+                            print('  sample=', rows)
+            " 2>&1 || true
         - name: "agent_logs"
           cmd: >-
             echo "=== agent logs ===" &&
