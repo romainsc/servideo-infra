@@ -110,6 +110,46 @@
             - openclaw_matrix_reset_state | bool
             - _recover_matrix_dir.stat.exists and _recover_matrix_dir.stat.isdir
 
+        - name: Sauvegarder ~/openclaw/state/openclaw.sqlite avant purge plugin_state_entries
+          ansible.builtin.command:
+            argv:
+              - cp
+              - -a
+              - "{{ _recover_home }}/openclaw/state/openclaw.sqlite"
+              - "{{ _recover_home }}/openclaw/state/openclaw.sqlite.bak.{{ _recover_backup_suffix }}"
+          when: openclaw_matrix_clear_cached_login | bool
+
+        - name: Purger l'état en cache du plugin matrix dans openclaw.sqlite (plugin_state_entries)
+          ansible.builtin.command:
+            argv: >-
+              {{
+                ['podman', 'run', '--rm', '--user', '1001:0']
+                + (['--security-opt', 'label=level:' ~ _recover_mcs_level] if (_recover_mcs_level | length > 0) else [])
+                + [
+                  '-e', 'HOME=/home/agent',
+                  '-e', 'USER=agent',
+                  '-v', _recover_home ~ '/openclaw:/home/agent/.openclaw',
+                  '--entrypoint', 'python3',
+                  'localhost/servideo-openclaw:latest',
+                  '-c',
+                  'import sqlite3; p = "/home/agent/.openclaw/state/openclaw.sqlite"; con = sqlite3.connect(p); cols = [c[1] for c in con.execute("PRAGMA table_info(plugin_state_entries)").fetchall()]; safe = [c for c in cols if "value" not in c.lower() and "json" not in c.lower() and "secret" not in c.lower() and "token" not in c.lower()]; before = con.execute("SELECT " + ",".join(chr(34) + c + chr(34) for c in safe) + " FROM plugin_state_entries WHERE plugin_id = ?", ("matrix",)).fetchall(); cur = con.execute("DELETE FROM plugin_state_entries WHERE plugin_id = ?", ("matrix",)); con.commit(); print("cols=", cols); print("before_matrix_rows=", before); print("deleted=", cur.rowcount)'
+                ]
+              }}
+          become: true
+          become_user: "{{ service_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _recover_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _recover_uid }}/bus"
+          register: _recover_purge_plugin_state
+          changed_when: "'deleted= 0' not in _recover_purge_plugin_state.stdout"
+          when: openclaw_matrix_clear_cached_login | bool
+
+        - name: Afficher le résultat de la purge plugin_state_entries (matrix)
+          ansible.builtin.debug:
+            msg:
+              - "stdout={{ _recover_purge_plugin_state.stdout_lines }}"
+          when: openclaw_matrix_clear_cached_login | bool
+
         - name: Purger le jeton Matrix mis en cache dans openclaw.sqlite (channels remove --delete)
           ansible.builtin.command:
             argv: "{{ _recover_podman_base_argv + ['channels', 'remove', '--channel', 'matrix', '--account', matrix_account_id, '--delete'] }}"
