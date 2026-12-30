@@ -1,0 +1,122 @@
+---
+# Audit 100 % lecture seule des prérequis E6.10 (D1/D2) sur hetzner001 :
+# - Version et état réel de servideo-nextcloud (et apps OIDC éventuelles)
+# - État de Haproxy-rproxy et métadonnées publiques du certificat servideo.pem (aucune clé privée)
+# - Écoute / règles firewalld sur 80, 443, 8080, 8443
+
+- name: Audit lecture seule des prérequis d'exposition Control UI (E6.10)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-e6-10-prereqs-{{ inventory_hostname }}.md"
+
+  tasks:
+    - name: Vérifier les comptes système candidats (nextcloud / haproxy)
+      ansible.builtin.shell: |
+        set -u
+        getent passwd | grep -iE 'nextcloud|haproxy|proxy|rproxy|agentweboc' || true
+      register: _prereq_users
+      changed_when: false
+
+    - name: Inspecter les pods et conteneurs nextcloud / haproxy
+      ansible.builtin.shell: |
+        set -u
+        for u in $(getent passwd | awk -F: '/nextcloud|haproxy|rproxy/ {print $1}'); do
+          uid="$(id -u "$u")"
+          echo "=== user=$u uid=$uid ==="
+          su -s /bin/sh "$u" -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman ps -a --format 'table {{ '{{' }}.Names{{ '}}' }}\t{{ '{{' }}.Image{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}\t{{ '{{' }}.Ports{{ '}}' }}'" 2>&1 || true
+        done
+      register: _prereq_pods
+      changed_when: false
+
+    - name: Inspecter la version Nextcloud et la présence d'apps OIDC
+      ansible.builtin.shell: |
+        set -u
+        for u in $(getent passwd | awk -F: '/nextcloud/ {print $1}'); do
+          uid="$(id -u "$u")"
+          home="$(getent passwd "$u" | cut -d: -f6)"
+          echo "=== nextcloud user=$u home=$home ==="
+          if [ -f "$home/html/version.php" ]; then
+            grep -E 'OC_VersionString|OC_Version\s*=' "$home/html/version.php" || true
+          else
+            echo "version.php non trouvé dans $home/html"
+          fi
+          ls -1 "$home/html/custom_apps" 2>/dev/null || echo "pas de custom_apps"
+          su -s /bin/sh "$u" -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec servideo-nextcloud-nextcloud php -r 'echo \"php=\".PHP_VERSION.\"\\n\";' 2>&1 || true"
+          su -s /bin/sh "$u" -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec -u www-data servideo-nextcloud-nextcloud php occ status 2>&1 || true"
+          su -s /bin/sh "$u" -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec -u www-data servideo-nextcloud-nextcloud php occ app:list 2>&1 | grep -iE 'oidc|oauth|openid|user_oidc|sociallogin' || true"
+        done
+      register: _prereq_nextcloud
+      changed_when: false
+
+    - name: Inspecter le certificat public servideo.pem et la config HAProxy (sans secret)
+      ansible.builtin.shell: |
+        set -u
+        for u in $(getent passwd | awk -F: '/haproxy|rproxy/ {print $1}'); do
+          home="$(getent passwd "$u" | cut -d: -f6)"
+          echo "=== haproxy user=$u home=$home ==="
+          for p in "$home"/certs/*.pem; do
+            [ -f "$p" ] || continue
+            echo "--- cert: $p ---"
+            openssl x509 -in "$p" -noout -subject -issuer -dates -ext subjectAltName 2>&1 || true
+          done
+          if [ -f "$home/haproxy/haproxy.cfg" ]; then
+            echo "--- haproxy.cfg (sans stats auth) ---"
+            grep -viE 'stats\s+auth|password|secret|token' "$home/haproxy/haproxy.cfg" || true
+          fi
+          echo "--- letsencrypt ---"
+          find "$home/letsencrypt-challenges" "$home/letsencrypt-private" -maxdepth 3 2>/dev/null | head -n 40 || true
+        done
+      register: _prereq_haproxy
+      changed_when: false
+
+    - name: Inspecter les ports d'écoute et les règles firewalld (80/443/8080/8443/18789)
+      ansible.builtin.shell: |
+        set -u
+        ss -tlnp | grep -E ':(80|443|8080|8443|18789)\b' || true
+        echo "--- firewalld ports ---"
+        firewall-cmd --list-ports 2>&1 || true
+        echo "--- firewalld services ---"
+        firewall-cmd --list-services 2>&1 || true
+        echo "--- firewalld forward-ports ---"
+        firewall-cmd --list-forward-ports 2>&1 || true
+        echo "--- firewalld direct rules ---"
+        firewall-cmd --direct --get-all-rules 2>&1 || true
+      register: _prereq_network
+      changed_when: false
+
+    - name: Écrire le rapport d'audit local sur le contrôleur
+      ansible.builtin.copy:
+        dest: "{{ audit_output_file }}"
+        mode: '0600'
+        content: |
+          # Audit prérequis E6.10 (`{{ inventory_hostname }}`)
+
+          ## Comptes système
+          ```text
+          {{ _prereq_users.stdout | default('') }}
+          ```
+
+          ## Pods / Conteneurs
+          ```text
+          {{ _prereq_pods.stdout | default('') }}
+          ```
+
+          ## Nextcloud (version et apps OIDC)
+          ```text
+          {{ _prereq_nextcloud.stdout | default('') }}
+          ```
+
+          ## HAProxy et certificat public
+          ```text
+          {{ _prereq_haproxy.stdout | default('') }}
+          ```
+
+          ## Réseau et firewalld
+          ```text
+          {{ _prereq_network.stdout | default('') }}
+          ```
+      delegate_to: localhost
+      become: false
