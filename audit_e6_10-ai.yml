@@ -53,11 +53,9 @@
         set -u
         uid="$(id -u agentweboc 2>/dev/null || echo '')"
         if [ -z "$uid" ]; then echo "compte agentweboc absent"; exit 0; fi
-        export XDG_RUNTIME_DIR="/run/user/$uid"
-        export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
         echo "=== SELinux label files-explorer ==="
-        podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}' servideo-agent-internet-only-openclaw-files-explorer 2>&1 || true
-        echo "=== HTTP files-explorer (10.254.0.1:18790) ==="
+        su -s /bin/sh agentweboc -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}' servideo-agent-internet-only-openclaw-files-explorer" 2>&1 || true
+        echo "=== HTTP files-explorer (10.254.0.1:18790, depuis hôte/proxy) ==="
         echo "healthz=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/healthz || echo ERR)"
         echo "files_index=$(curl -sS -m 5 -o /tmp/e610_idx.html -w '%{http_code}' http://10.254.0.1:18790/files/ || echo ERR)"
         grep -q "Index of /files/" /tmp/e610_idx.html 2>/dev/null && echo "autoindex=OK" || echo "autoindex=MISSING"
@@ -65,11 +63,9 @@
         echo "files_dotfiles=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/files/.git || echo ERR)"
         echo "files_post=$(curl -sS -m 5 -X POST -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/files/ || echo ERR)"
         echo "=== S3 depuis conteneur agent vers 18791 ==="
-        echo "agent_to_18791=$(podman exec servideo-agent-internet-only-openclaw-agent sh -c 'curl -sS -m 3 -o /dev/null -w "%{http_code}" http://10.254.0.1:18791/ping || echo BLOCKED' 2>&1)"
+        echo "agent_to_18791=$(su -s /bin/sh agentweboc -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec servideo-agent-internet-only-openclaw-agent sh -c 'curl -sS -m 3 -o /dev/null -w \"%{http_code}\" http://10.254.0.1:18791/ping || echo BLOCKED'" 2>&1)"
         echo "=== logs files-explorer (tail 15) ==="
-        podman logs --tail 15 servideo-agent-internet-only-openclaw-files-explorer 2>&1 || true
-      become: true
-      become_user: agentweboc
+        su -s /bin/sh agentweboc -c "XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman logs --tail 15 servideo-agent-internet-only-openclaw-files-explorer" 2>&1 || true
       register: _e610_files
       changed_when: false
       failed_when: false
