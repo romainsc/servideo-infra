@@ -1,0 +1,59 @@
+---
+# Approuver un appareil navigateur en attente d'appairage auprès du Gateway OpenClaw (E6.10).
+# Usage :
+#   ansible-playbook ... -e device_request_id=<UUID> approve_openclaw_device-ai.yml
+
+- name: Approuver un navigateur OpenClaw en attente d'appairage (E6.10)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    service_user: "agentweboc"
+    container_name: "servideo-agent-internet-only-openclaw-agent"
+    device_request_id: ""
+
+  tasks:
+    - name: Valider l'identifiant de demande d'appairage
+      ansible.builtin.assert:
+        that:
+          - (device_request_id | trim | length) > 0
+          - device_request_id is match('^[0-9a-fA-F-]{8,64}$')
+        fail_msg: "Fournir -e device_request_id=<UUID> (identifiant affiché par OpenClaw)."
+
+    - name: Récupérer l'UID de {{ service_user }}
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ service_user }}"
+      register: _approve_passwd
+      changed_when: false
+
+    - name: Calculer l'UID de {{ service_user }}
+      ansible.builtin.set_fact:
+        _approve_uid: "{{ (_approve_passwd.stdout.split(':'))[2] }}"
+
+    - name: Approuver la demande d'appairage {{ device_request_id }}
+      ansible.builtin.command:
+        argv:
+          - podman
+          - exec
+          - "{{ container_name }}"
+          - /usr/local/bin/openclaw
+          - devices
+          - approve
+          - "{{ device_request_id | trim }}"
+      become: true
+      become_user: "{{ service_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ _approve_uid }}"
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _approve_uid }}/bus"
+      register: _approve_result
+
+    - name: Afficher le résultat de l'approbation
+      ansible.builtin.debug:
+        msg:
+          - "rc={{ _approve_result.rc }}"
+          - "stdout={{ _approve_result.stdout_lines }}"
+          - "stderr={{ _approve_result.stderr_lines }}"
