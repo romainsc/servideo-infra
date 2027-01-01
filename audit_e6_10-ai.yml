@@ -64,6 +64,12 @@
         echo "files_post=$(curl -sS -m 5 -X POST -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/files/ || echo ERR)"
         echo "=== S3 depuis conteneur agent vers 18791 ==="
         echo "agent_to_18791=$(su -s /bin/sh agentweboc -c "cd / && XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec servideo-agent-internet-only-openclaw-agent sh -c 'curl -sS -m 3 -o /dev/null -w \"%{http_code}\" http://10.254.0.1:18791/ping || echo BLOCKED'" 2>&1)"
+        echo "=== OpenClaw gateway config (sans token) & tests X-Forwarded-For ==="
+        su -s /bin/sh agentweboc -c "cd / && XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec servideo-agent-internet-only-openclaw-agent python3 -c \"import json; c=json.load(open('/home/agent/.openclaw/openclaw.json')); g=dict(c.get('gateway',{})); g.pop('auth',None); print(json.dumps(g, indent=2))\"" 2>&1 || true
+        echo "gw_no_xff=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
+        echo "gw_with_xff=$(curl -sS -m 5 -H 'X-Forwarded-For: 203.0.113.10' -o /tmp/e610_gw.txt -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
+        head -c 240 /tmp/e610_gw.txt 2>/dev/null; echo ""
+        rm -f /tmp/e610_gw.txt
         echo "=== logs files-explorer (tail 15) ==="
         su -s /bin/sh agentweboc -c "cd / && XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman logs --tail 15 servideo-agent-internet-only-openclaw-files-explorer" 2>&1 || true
       register: _e610_files
