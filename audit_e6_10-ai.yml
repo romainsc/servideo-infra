@@ -67,6 +67,8 @@
         echo "=== OpenClaw gateway config (sans token) & tests X-Forwarded-For ==="
         su -s /bin/sh agentweboc -c "cd / && XDG_RUNTIME_DIR=/run/user/$uid DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus podman exec servideo-agent-internet-only-openclaw-agent python3 -c \"import json; c=json.load(open('/home/agent/.openclaw/openclaw.json')); g=dict(c.get('gateway',{})); g.pop('auth',None); print(json.dumps(g, indent=2))\"" 2>&1 || true
         echo "gw_no_xff=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
+        echo "gw_xff_10_89_0_2=$(curl -sS -m 5 -H 'X-Forwarded-For: 10.89.0.2' -o /dev/null -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
+        echo "gw_xff_127_0_0_1=$(curl -sS -m 5 -H 'X-Forwarded-For: 127.0.0.1' -o /dev/null -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
         echo "gw_with_xff=$(curl -sS -m 5 -H 'X-Forwarded-For: 203.0.113.10' -o /tmp/e610_gw.txt -w '%{http_code}' http://10.254.0.1:18789/ || echo ERR)"
         head -c 240 /tmp/e610_gw.txt 2>/dev/null; echo ""
         rm -f /tmp/e610_gw.txt
