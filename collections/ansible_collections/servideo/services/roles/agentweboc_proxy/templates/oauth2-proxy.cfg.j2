@@ -1,0 +1,35 @@
+provider = "nextcloud"
+provider_display_name = "Servidéo Nextcloud"
+http_address = "0.0.0.0:4180"
+
+client_id = "{{ agentweboc_proxy_client_id | trim }}"
+client_secret = "{{ agentweboc_proxy_client_secret | trim }}"
+redirect_url = "https://{{ agentweboc_proxy_public_host }}/oauth2/callback"
+
+login_url = "{{ agentweboc_proxy_nextcloud_base_url }}/apps/oauth2/authorize"
+redeem_url = "{{ agentweboc_proxy_nextcloud_base_url }}/apps/oauth2/api/v1/token"
+validate_url = "{{ agentweboc_proxy_nextcloud_base_url }}/ocs/v2.php/cloud/user?format=json"
+
+authenticated_emails_file = "/secrets/allowed_emails.txt"
+
+cookie_secret = "{{ _agentweboc_proxy_cookie_secret | trim }}"
+cookie_name = "_servideo_agentweboc_oauth2"
+cookie_secure = true
+cookie_httponly = true
+cookie_samesite = "lax"
+cookie_domains = ["{{ agentweboc_proxy_public_host }}"]
+whitelist_domains = ["{{ agentweboc_proxy_public_host }}"]
+
+reverse_proxy = true
+real_client_ip_header = "X-Forwarded-For"
+proxy_websockets = true
+pass_host_header = true
+set_xauthrequest = false
+pass_access_token = false
+pass_authorization_header = false
+silence_ping_logging = true
+
+upstreams = [
+  "{{ agentweboc_proxy_files_upstream }}",
+  "{{ agentweboc_proxy_openclaw_upstream }}"
+]

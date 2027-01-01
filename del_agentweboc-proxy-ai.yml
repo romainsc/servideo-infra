@@ -1,0 +1,10 @@
+# Supprime le service pod systemd et le compte système agentwebocproxy.
+# Note : le LV RAID1 vg.vm/agentwebocproxy_containers n'est pas supprimé automatiquement.
+- hosts: hetzners
+  vars:
+    service_user: "agentwebocproxy"
+    service_systemd_name: "servideo-agentweboc-proxy"
+    service_name: "{{ service_systemd_name }}"
+    service_state: "absent"
+  roles:
+    - servideo.services.agentweboc_proxy

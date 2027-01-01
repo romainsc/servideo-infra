@@ -76,7 +76,8 @@
     'bind': openclaw_gateway_bind,
     'auth': {
       'mode': 'token',
-      'token': _openclaw_gateway_token
+      'token': _openclaw_gateway_token,
+      'allowTailscale': (openclaw_auth_allow_tailscale | default(false) | bool)
     },
     'controlUi': {
       'enabled': true
@@ -90,6 +91,15 @@
     }
   }
 } %}
+{% if (openclaw_public_origin | default('') | trim | length) > 0 %}
+{%   set _ = _cfg['gateway'].update({'publicOrigin': (openclaw_public_origin | trim)}) %}
+{% endif %}
+{% if (openclaw_trusted_proxies | default([]) | length) > 0 %}
+{%   set _ = _cfg['gateway'].update({'trustedProxies': openclaw_trusted_proxies}) %}
+{% endif %}
+{% if (openclaw_control_ui_allowed_origins | default([]) | length) > 0 %}
+{%   set _ = _cfg['gateway']['controlUi'].update({'allowedOrigins': openclaw_control_ui_allowed_origins}) %}
+{% endif %}
 {% if (_env_vars | length) > 0 %}
 {%   set _ = _cfg.update({'env': {'vars': _env_vars} }) %}
 {% endif %}

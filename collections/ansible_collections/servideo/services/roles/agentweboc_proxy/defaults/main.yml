@@ -1,0 +1,41 @@
+---
+# Compte système dédié sur l'hôte (pod rootless)
+service_user: "agentwebocproxy"
+
+# Identifiant systemd et nom du sous-dossier attendu dans {{ servideo_config_dir }}
+service_systemd_name: "servideo-agentweboc-proxy"
+service_name: "{{ service_systemd_name }}"
+service_state: "present"
+
+# Stockage LVM RAID1 via servideo.pinfra.extra_lv
+agentweboc_proxy_lv_vg: "vg.vm"
+agentweboc_proxy_containers_lv_size: "2g"
+agentweboc_proxy_manage_containers_lv: true
+
+# Image oauth2-proxy (exécutée en UID 2000 non privilégié)
+agentweboc_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy:latest"
+agentweboc_proxy_port: 18791
+
+# Endpoints publics et internes (servideo-int0 uniquement)
+agentweboc_proxy_public_host: "agentweboc.servideo.org"
+agentweboc_proxy_nextcloud_base_url: "https://nextcloud.servideo.org"
+agentweboc_proxy_openclaw_upstream: "http://10.254.0.1:18789/"
+agentweboc_proxy_files_upstream: "http://10.254.0.1:18790/files/"
+
+# Secrets (cookie_secret auto-généré en base64url 32 octets hors Git)
+agentweboc_proxy_cookie_secret_file: "{{ playbook_dir }}/../../agentweboc-oauth2-cookie-secret"
+agentweboc_proxy_cookie_secret: "{{ vault_agentweboc_oauth2_cookie_secret | default('') }}"
+agentweboc_proxy_client_id: "{{ vault_agentweboc_nextcloud_client_id | default('') }}"
+agentweboc_proxy_client_secret: "{{ vault_agentweboc_nextcloud_client_secret | default('') }}"
+agentweboc_proxy_allowed_emails: "{{ vault_agentweboc_oauth2_allowed_emails | default([]) }}"
+
+# Contrat servideo.pod.service
+build_basedir: "/tmp/"
+builddir: "build-{{ service_user }}"
+container_build_nocache: false
+container_images_to_pull:
+  - "{{ agentweboc_proxy_image }}"
+container_images_to_build: []
+runtime_directories: []
+port_mapping: []
+authenticated_registries: []

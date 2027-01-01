@@ -1,0 +1,161 @@
+---
+# Rôle servideo-agentweboc-proxy (E6.10 — MVP 3) :
+# - Provisionne le pod oauth2-proxy sur servideo-int0 (10.254.0.1:18791)
+# - Protège la Control UI OpenClaw (18789) et l'explorateur /files/ (18790)
+#   par OAuth 2.0 natif Nextcloud 35 (Option B préservant S1)
+# - Auto-génère cookie_secret (32 octets base64url) sur le contrôleur hors Git
+
+- name: Préparer l'environnement de servideo-agentweboc-proxy
+  when: service_state == "present"
+  block:
+    - name: Valider la présence des identifiants OAuth 2.0 Nextcloud et de la liste d'emails autorisés
+      ansible.builtin.assert:
+        that:
+          - (agentweboc_proxy_client_id | default('') | trim | length) > 0
+          - (agentweboc_proxy_client_secret | default('') | trim | length) > 0
+          - (agentweboc_proxy_allowed_emails | default([]) | length) > 0
+        fail_msg: >-
+          Définir vault_agentweboc_nextcloud_client_id, vault_agentweboc_nextcloud_client_secret
+          et vault_agentweboc_oauth2_allowed_emails (liste non vide) dans ../vault_chiffre.yaml
+          avant de déployer servideo-agentweboc-proxy.
+      no_log: true
+
+    - name: Générer le cookie_secret oauth2-proxy (32 octets base64url) sur le contrôleur s'il est absent
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        python3 -c 'import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())' > "{{ agentweboc_proxy_cookie_secret_file }}"
+      args:
+        creates: "{{ agentweboc_proxy_cookie_secret_file }}"
+      when: (agentweboc_proxy_cookie_secret | default('') | trim | length) == 0
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: Consolider le cookie_secret oauth2-proxy
+      ansible.builtin.set_fact:
+        _agentweboc_proxy_cookie_secret: >-
+          {{
+            (agentweboc_proxy_cookie_secret | trim)
+            if (agentweboc_proxy_cookie_secret | default('') | trim | length) > 0
+            else (lookup('file', agentweboc_proxy_cookie_secret_file) | trim)
+          }}
+      no_log: true
+
+    - name: Assurer l'interface dummy locale servideo-int0 (10.254.0.1/32) pour l'accès inter-pods
+      ansible.builtin.shell: |
+        set -eu
+        if ! nmcli -t -f NAME connection show | grep -qx 'servideo-int0'; then
+          nmcli connection add type dummy ifname servideo-int0 con-name servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          echo "CHANGED"
+        elif ! ip -4 addr show dev servideo-int0 2>/dev/null | grep -q '10.254.0.1/32'; then
+          nmcli connection modify servideo-int0 ipv4.method manual ipv4.addresses 10.254.0.1/32 ipv6.method disabled
+          nmcli connection up servideo-int0
+          echo "CHANGED"
+        fi
+      become: true
+      register: _agentweboc_proxy_dummy_iface
+      changed_when: "'CHANGED' in _agentweboc_proxy_dummy_iface.stdout"
+
+    - name: Assurer l'existence préalable du compte système {{ service_user }}
+      ansible.builtin.user:
+        name: "{{ service_user }}"
+        comment: "{{ service_systemd_name }} system account"
+        system: true
+        state: present
+      become: true
+      register: agentweboc_proxy_user_data
+
+    - name: Préparer le répertoire temporaire Ansible de {{ service_user }}
+      ansible.builtin.file:
+        path: "{{ agentweboc_proxy_user_data.home }}/.ansible/tmp"
+        state: directory
+        owner: "{{ service_user }}"
+        group: "{{ service_user }}"
+        mode: '0700'
+      become: true
+
+    - name: Préparer l'arborescence ~/.local/share pour le LV conteneurs
+      ansible.builtin.file:
+        path: "{{ agentweboc_proxy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0700'
+      loop:
+        - ".local"
+        - ".local/share"
+      become: true
+      become_user: "{{ service_user }}"
+      when: agentweboc_proxy_manage_containers_lv | bool
+
+    - name: Provisionner le LV RAID1 pour le stockage Podman de {{ service_user }}
+      ansible.builtin.include_role:
+        name: servideo.pinfra.extra_lv
+      vars:
+        lv_vg: "{{ agentweboc_proxy_lv_vg }}"
+        lv_name: "{{ service_user }}_containers"
+        lv_size: "{{ agentweboc_proxy_containers_lv_size }}"
+        lv_fstype: "xfs"
+        lv_mountpoint: "{{ agentweboc_proxy_user_data.home }}/.local/share/containers"
+        lv_owner: "{{ service_user }}"
+        lv_group: "{{ service_user }}"
+        lv_mode: "0700"
+        lv_selinux_type: ""
+      when: agentweboc_proxy_manage_containers_lv | bool
+
+    - name: Créer les répertoires de secrets oauth2-proxy
+      ansible.builtin.file:
+        path: "{{ agentweboc_proxy_user_data.home }}/{{ item }}"
+        state: directory
+        mode: '0750'
+      loop:
+        - "secrets"
+        - "secrets/oauth2-proxy"
+      become: true
+      become_user: "{{ service_user }}"
+
+    - name: Déployer oauth2-proxy.cfg
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.template', 'oauth2-proxy.cfg.j2') }}"
+        dest: "{{ agentweboc_proxy_user_data.home }}/secrets/oauth2-proxy/oauth2-proxy.cfg"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _agentweboc_proxy_cfg_copy
+      no_log: true
+
+    - name: Déployer allowed_emails.txt
+      ansible.builtin.copy:
+        content: "{{ (agentweboc_proxy_allowed_emails | map('trim') | reject('equalto', '') | join('\n')) ~ '\n' }}"
+        dest: "{{ agentweboc_proxy_user_data.home }}/secrets/oauth2-proxy/allowed_emails.txt"
+        mode: '0640'
+      become: true
+      become_user: "{{ service_user }}"
+      register: _agentweboc_proxy_emails_copy
+      no_log: true
+
+    - name: Poser le contexte SELinux container_file_t sur secrets
+      ansible.builtin.shell: >-
+        semanage fcontext -a -t container_file_t "{{ agentweboc_proxy_user_data.home }}/secrets(/.*)?"
+        || semanage fcontext -m -t container_file_t "{{ agentweboc_proxy_user_data.home }}/secrets(/.*)?"
+      become: true
+      changed_when: false
+
+    - name: Appliquer restorecon sur secrets
+      ansible.builtin.command:
+        argv:
+          - restorecon
+          - -irv
+          - "{{ agentweboc_proxy_user_data.home }}/secrets"
+      become: true
+
+- name: Déployer ou supprimer le pod via servideo.pod.service
+  ansible.builtin.import_role:
+    name: servideo.pod.service
+  vars:
+    service_restart_requested: >-
+      {{
+        (
+          (_agentweboc_proxy_cfg_copy is defined and (_agentweboc_proxy_cfg_copy.changed | default(false) | bool))
+          or (_agentweboc_proxy_emails_copy is defined and (_agentweboc_proxy_emails_copy.changed | default(false) | bool))
+        )
+      }}

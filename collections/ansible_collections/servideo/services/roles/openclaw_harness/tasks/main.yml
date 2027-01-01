@@ -64,6 +64,7 @@
           if (openclaw_sandbox_ssh_enabled | default(false) | bool)
           else []
         )
+        + (['secrets/files-nginx'] if (openclaw_files_explorer_enabled | default(false) | bool) else [])
         + (agent_secret_dirs | default([]))
       }}
     _openclaw_sandbox_secret_files: >-
@@ -256,6 +257,17 @@
             'mode': '0640'
           }
         ]
+        + (
+          [
+            {
+              'dest': 'secrets/files-nginx/default.conf',
+              'content': lookup('ansible.builtin.template', 'files-explorer-nginx.conf.j2'),
+              'mode': '0644'
+            }
+          ]
+          if (openclaw_files_explorer_enabled | default(false) | bool)
+          else []
+        )
         + (_openclaw_sandbox_secret_files | default([]))
         + (agent_secret_files | default([]))
         + (openclaw_extra_secret_files | default([]))
@@ -272,6 +284,7 @@
         ['servideo-openclaw']
         + (['servideo-openclaw-sandbox'] if (openclaw_sandbox_ssh_enabled | default(false) | bool) else [])
       }}
+    container_images_to_pull: "{{ [openclaw_files_explorer_image] if (openclaw_files_explorer_enabled | default(false) | bool) else [] }}"
     agent_persistent_dirs: "{{ _openclaw_persistent_dirs | default(['workspaces', 'openclaw']) }}"
     agent_workspaces_lv_mode: "{{ '0700' if (openclaw_sandbox_ssh_enabled | default(false) | bool) else '0770' }}"
     agent_persistent_dir_modes:

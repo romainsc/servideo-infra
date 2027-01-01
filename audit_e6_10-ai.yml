@@ -1,0 +1,139 @@
+---
+# Audit 100 % lecture seule E6.10 :
+# - Pod servideo-agentweboc-proxy (oauth2-proxy sur 10.254.0.1:18791)
+# - Sidecar files-explorer dans servideo-agent-internet-only-openclaw (10.254.0.1:18790)
+# - Cloisonnement S3 (agent bloqué vers 18791)
+# - Certificat public servideo.pem (métadonnées uniquement, aucune clé privée)
+# - Contrôles externes HTTPS (agentweboc.servideo.org et non-régression nextcloud.servideo.org)
+
+- name: Audit lecture seule exposition Control UI & /files/ (E6.10)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    audit_output_file: "/tmp/audit-e6-10-{{ inventory_hostname }}.md"
+    public_host: "agentweboc.servideo.org"
+    nextcloud_host: "nextcloud.servideo.org"
+
+  tasks:
+    - name: Récupérer les UID des comptes agentwebocproxy, agentweboc et haproxy
+      ansible.builtin.shell: |
+        set -eu
+        echo "proxy_uid=$(id -u agentwebocproxy 2>/dev/null || echo MISSING)"
+        echo "agent_uid=$(id -u agentweboc 2>/dev/null || echo MISSING)"
+        echo "haproxy_home=$(getent passwd haproxy | cut -d: -f6)"
+      register: _e610_ids
+      changed_when: false
+
+    - name: Inspecter le pod servideo-agentweboc-proxy
+      ansible.builtin.shell: |
+        set -u
+        uid="$(id -u agentwebocproxy 2>/dev/null || echo '')"
+        if [ -z "$uid" ]; then echo "compte agentwebocproxy absent"; exit 0; fi
+        export XDG_RUNTIME_DIR="/run/user/$uid"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+        echo "=== podman ps ==="
+        podman pod ps 2>&1 || true
+        podman ps -a --format 'table {{ '{{' }}.Names{{ '}}' }}\t{{ '{{' }}.Image{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}\t{{ '{{' }}.Ports{{ '}}' }}' 2>&1 || true
+        echo "=== SELinux labels ==="
+        podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}' servideo-agentweboc-proxy-oauth2-proxy 2>&1 || true
+        echo "=== ping interne ==="
+        echo "oauth2_proxy_ping=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18791/ping || echo ERR)"
+        echo "=== logs oauth2-proxy (tail 25) ==="
+        podman logs --tail 25 servideo-agentweboc-proxy-oauth2-proxy 2>&1 || true
+      become: true
+      become_user: agentwebocproxy
+      register: _e610_proxy
+      changed_when: false
+      failed_when: false
+
+    - name: Inspecter le sidecar files-explorer et le cloisonnement S3
+      ansible.builtin.shell: |
+        set -u
+        uid="$(id -u agentweboc 2>/dev/null || echo '')"
+        if [ -z "$uid" ]; then echo "compte agentweboc absent"; exit 0; fi
+        export XDG_RUNTIME_DIR="/run/user/$uid"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus"
+        echo "=== SELinux label files-explorer ==="
+        podman inspect --format '{{ '{{' }}.Name{{ '}}' }}: ProcessLabel={{ '{{' }}.ProcessLabel{{ '}}' }} MountLabel={{ '{{' }}.MountLabel{{ '}}' }}' servideo-agent-internet-only-openclaw-files-explorer 2>&1 || true
+        echo "=== HTTP files-explorer (10.254.0.1:18790) ==="
+        echo "healthz=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/healthz || echo ERR)"
+        echo "files_index=$(curl -sS -m 5 -o /tmp/e610_idx.html -w '%{http_code}' http://10.254.0.1:18790/files/ || echo ERR)"
+        grep -q "Index of /files/" /tmp/e610_idx.html 2>/dev/null && echo "autoindex=OK" || echo "autoindex=MISSING"
+        rm -f /tmp/e610_idx.html
+        echo "files_dotfiles=$(curl -sS -m 5 -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/files/.git || echo ERR)"
+        echo "files_post=$(curl -sS -m 5 -X POST -o /dev/null -w '%{http_code}' http://10.254.0.1:18790/files/ || echo ERR)"
+        echo "=== S3 depuis conteneur agent vers 18791 ==="
+        echo "agent_to_18791=$(podman exec servideo-agent-internet-only-openclaw-agent sh -c 'curl -sS -m 3 -o /dev/null -w "%{http_code}" http://10.254.0.1:18791/ping || echo BLOCKED' 2>&1)"
+        echo "=== logs files-explorer (tail 15) ==="
+        podman logs --tail 15 servideo-agent-internet-only-openclaw-files-explorer 2>&1 || true
+      become: true
+      become_user: agentweboc
+      register: _e610_files
+      changed_when: false
+      failed_when: false
+
+    - name: Inspecter les métadonnées publiques de servideo.pem (sans clé privée)
+      ansible.builtin.shell: |
+        set -u
+        cert="/home/haproxy/certs/servideo.pem"
+        openssl x509 -in "$cert" -noout -subject -issuer -dates -ext subjectAltName 2>&1 || true
+        echo "cert_chain_count=$(grep -c 'BEGIN CERTIFICATE' "$cert" 2>/dev/null || echo 0)"
+      register: _e610_cert
+      changed_when: false
+      failed_when: false
+
+    - name: Tester les endpoints HTTPS externes depuis le contrôleur (sans cookie)
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        follow_redirects: none
+        status_code: [200, 301, 302, 303, 307, 401, 403]
+        timeout: 10
+      loop:
+        - name: "agentweboc_root"
+          url: "https://{{ public_host }}/"
+        - name: "agentweboc_files"
+          url: "https://{{ public_host }}/files/"
+        - name: "nextcloud_root"
+          url: "https://{{ nextcloud_host }}/"
+      loop_control:
+        label: "{{ item.name }}"
+      delegate_to: localhost
+      become: false
+      register: _e610_ext
+      failed_when: false
+
+    - name: Écrire le rapport d'audit local sur le contrôleur
+      ansible.builtin.copy:
+        dest: "{{ audit_output_file }}"
+        mode: '0600'
+        content: |
+          # Audit E6.10 (`{{ inventory_hostname }}`)
+
+          ## Comptes
+          ```text
+          {{ _e610_ids.stdout | default('') }}
+          ```
+
+          ## Pod `servideo-agentweboc-proxy` (`oauth2-proxy` `:18791`)
+          ```text
+          {{ _e610_proxy.stdout | default('') }}
+          ```
+
+          ## Sidecar `files-explorer` (`:18790`) et cloisonnement `S3`
+          ```text
+          {{ _e610_files.stdout | default('') }}
+          ```
+
+          ## Certificat public `servideo.pem`
+          ```text
+          {{ _e610_cert.stdout | default('') }}
+          ```
+
+          ## Contrôles HTTPS externes (sans cookie)
+          {% for r in _e610_ext.results | default([]) %}
+          - `{{ r.item.name }}` (`{{ r.item.url }}`) : HTTP `{{ r.status | default('ERR') }}` → `{{ r.location | default(r.msg | default('')) }}`
+          {% endfor %}
+      delegate_to: localhost
+      become: false

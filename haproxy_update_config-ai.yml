@@ -1,0 +1,136 @@
+---
+# Mise à jour sûre de haproxy.cfg uniquement (E6.10) — ne touche jamais à ~/certs/ !
+# (reverse.yml écraserait servideo.pem 2026-2027 avec les anciens certificats 2022 du dépôt.)
+# Étapes :
+#   1. Déployer haproxy.cfg.new et valider avec `haproxy -c` dans Haproxy-rproxy-haproxy
+#   2. Remplacer haproxy.cfg et redémarrer le conteneur uniquement si modifié
+#   3. Tester en direct le challenge ACME HTTP-01 sur agentweboc.servideo.org
+
+- name: Mettre à jour haproxy.cfg et valider le challenge ACME HTTP-01 (E6.10)
+  hosts: hetzners
+  gather_facts: false
+  become: true
+
+  vars:
+    haproxy_user: "haproxy"
+    haproxy_container_name: "Haproxy-rproxy-haproxy"
+    haproxy_config_src: "{{ (servideo_config_dir | default(playbook_dir ~ '/../servideo-infra-config/')) }}Haproxy-rproxy/haproxy/haproxy.cfg"
+    acme_test_domain: "agentweboc.servideo.org"
+    acme_probe_name: "probe-e6-10"
+    acme_probe_token: "ok-e6-10-acme"
+
+  tasks:
+    - name: Récupérer les informations du compte système {{ haproxy_user }}
+      ansible.builtin.command:
+        argv:
+          - getent
+          - passwd
+          - "{{ haproxy_user }}"
+      register: _haproxy_passwd
+      changed_when: false
+
+    - name: Calculer l'UID et le HOME de {{ haproxy_user }}
+      ansible.builtin.set_fact:
+        _haproxy_uid: "{{ (_haproxy_passwd.stdout.split(':'))[2] }}"
+        _haproxy_home: "{{ (_haproxy_passwd.stdout.split(':'))[5] }}"
+
+    - name: Copier haproxy.cfg vers un fichier temporaire pour validation
+      ansible.builtin.copy:
+        src: "{{ haproxy_config_src }}"
+        dest: "{{ _haproxy_home }}/haproxy/haproxy.cfg.new"
+        mode: '0640'
+      become: true
+      become_user: "{{ haproxy_user }}"
+
+    - name: Valider la syntaxe de haproxy.cfg.new dans {{ haproxy_container_name }}
+      block:
+        - name: Exécuter haproxy -c -f /etc/haproxy/haproxy.cfg.new
+          ansible.builtin.command:
+            argv:
+              - podman
+              - exec
+              - "{{ haproxy_container_name }}"
+              - haproxy
+              - -c
+              - -f
+              - /etc/haproxy/haproxy.cfg.new
+          become: true
+          become_user: "{{ haproxy_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _haproxy_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _haproxy_uid }}/bus"
+          changed_when: false
+
+        - name: Installer haproxy.cfg validé
+          ansible.builtin.copy:
+            src: "{{ _haproxy_home }}/haproxy/haproxy.cfg.new"
+            dest: "{{ _haproxy_home }}/haproxy/haproxy.cfg"
+            remote_src: true
+            mode: '0640'
+          become: true
+          become_user: "{{ haproxy_user }}"
+          register: _haproxy_cfg_install
+
+        - name: Redémarrer {{ haproxy_container_name }} si haproxy.cfg a changé
+          ansible.builtin.command:
+            argv:
+              - podman
+              - restart
+              - "{{ haproxy_container_name }}"
+          become: true
+          become_user: "{{ haproxy_user }}"
+          environment:
+            XDG_RUNTIME_DIR: "/run/user/{{ _haproxy_uid }}"
+            DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ _haproxy_uid }}/bus"
+          when: _haproxy_cfg_install.changed | default(false) | bool
+      always:
+        - name: Nettoyer le fichier temporaire haproxy.cfg.new
+          ansible.builtin.file:
+            path: "{{ _haproxy_home }}/haproxy/haproxy.cfg.new"
+            state: absent
+          become: true
+          become_user: "{{ haproxy_user }}"
+
+    - name: Attendre la disponibilité HTTP d'HAProxy sur 95.216.28.178:80
+      ansible.builtin.wait_for:
+        host: "127.0.0.1"
+        port: 8080
+        timeout: 30
+      when: _haproxy_cfg_install.changed | default(false) | bool
+
+    - name: Vérifier le challenge ACME HTTP-01 en direct pour {{ acme_test_domain }}
+      block:
+        - name: Créer le répertoire de challenge pour {{ acme_test_domain }}
+          ansible.builtin.file:
+            path: "{{ _haproxy_home }}/letsencrypt-challenges/{{ acme_test_domain }}/.well-known/acme-challenge"
+            state: directory
+            mode: '0755'
+          become: true
+          become_user: "{{ haproxy_user }}"
+
+        - name: Déposer le fichier sonde ACME HTTP-01 temporaire
+          ansible.builtin.copy:
+            content: "{{ acme_probe_token }}"
+            dest: "{{ _haproxy_home }}/letsencrypt-challenges/{{ acme_test_domain }}/.well-known/acme-challenge/{{ acme_probe_name }}"
+            mode: '0644'
+          become: true
+          become_user: "{{ haproxy_user }}"
+
+        - name: Tester l'accès HTTP-01 direct (sans redirection HTTPS) depuis le contrôleur
+          ansible.builtin.uri:
+            url: "http://{{ acme_test_domain }}/.well-known/acme-challenge/{{ acme_probe_name }}"
+            follow_redirects: none
+            return_content: true
+            status_code: 200
+            timeout: 10
+          delegate_to: localhost
+          become: false
+          register: _acme_probe_resp
+          failed_when: acme_probe_token not in (_acme_probe_resp.content | default(''))
+      always:
+        - name: Supprimer le fichier sonde ACME HTTP-01 temporaire
+          ansible.builtin.file:
+            path: "{{ _haproxy_home }}/letsencrypt-challenges/{{ acme_test_domain }}/.well-known/acme-challenge/{{ acme_probe_name }}"
+            state: absent
+          become: true
+          become_user: "{{ haproxy_user }}"

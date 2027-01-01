@@ -5,6 +5,17 @@ openclaw_gateway_port: 18789
 openclaw_gateway_bind: "lan"
 openclaw_gateway_token_file: "{{ playbook_dir }}/../../openclaw-{{ service_user }}-gateway-token"
 
+# Exposition Control UI derrière proxy OAuth2 (E6.10 — Option B préservant S1)
+openclaw_public_origin: ""
+openclaw_trusted_proxies: []
+openclaw_control_ui_allowed_origins: []
+openclaw_auth_allow_tailscale: false
+
+# Explorateur HTTP lecture seule /files/ (sidecar nginx sans secrets sur workspaces/openclaw)
+openclaw_files_explorer_enabled: false
+openclaw_files_explorer_image: "docker.io/nginxinc/nginx-unprivileged:alpine"
+openclaw_files_explorer_port: 8790
+
 # Fournisseur d'inférence ZDR optionnel (baseten | openrouter | deepinfra | nebius | fireworks)
 # Rétrocompatibilité mono-provider
 openclaw_provider: "{{ vault_openclaw_provider | default('') }}"

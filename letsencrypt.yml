@@ -36,12 +36,13 @@
         dns_server:
         - www.servideo.org
         - nextcloud.servideo.org
+        - agentweboc.servideo.org
     - name: Create a challenge for sample.com using a account key file.
       acme_certificate:
         account_key_src: "~/letsencrypt-private/account.key"
         csr: "~/certs/servideo.csr"
         dest: "~/certs/servideo.crt"
-        fullchain_dest: "~/haproxy/certs/servideo-fullchain.crt"
+        fullchain_dest: "~/certs/servideo-fullchain.crt"
         acme_version: 2
         challenge: http-01
         acme_directory: "https://acme-v02.api.letsencrypt.org/directory"
@@ -89,23 +90,17 @@
         dest: "~/certs/assemble"
         state: directory
         mode: '0750'
-    - name: Copy certificate
-      copy:
-        remote_src: yes
-        src: "~/certs/servideo.crt"
-        dest: "~/certs/assemble/02"
-
     - name: Copy key
       copy:
         remote_src: yes
         src: "~/certs/servideo.key"
         dest: "~/certs/assemble/01"
 
-    - name: Copy fullchan
+    - name: Copy fullchain
       copy:
         remote_src: yes
         src: "~/certs/servideo-fullchain.crt"
-        dest: "~/certs/assemble/03"
+        dest: "~/certs/assemble/02"
 
         #    - name: Backup certificate
         #      copy:
