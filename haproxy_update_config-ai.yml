@@ -118,7 +118,7 @@
 
         - name: Tester l'accès HTTP-01 direct (sans redirection HTTPS ni dépendance au cache DNS local)
           ansible.builtin.uri:
-            url: "http://{{ acme_target_host | default(ansible_host | default(inventory_hostname)) }}/.well-known/acme-challenge/{{ acme_probe_name }}"
+            url: "http://{{ acme_target_host | default(inventory_hostname) }}/.well-known/acme-challenge/{{ acme_probe_name }}"
             headers:
               Host: "{{ acme_test_domain }}"
             follow_redirects: none
